@@ -3,7 +3,7 @@
 import argparse
 import asyncio
 import base64
-from contextlib import ExitStack, suppress
+from contextlib import suppress
 import csv
 import ctypes as C
 from ctypes import wintypes as W
@@ -112,14 +112,14 @@ def sid_of(kernel, security, process):
 
 
 def scope_env(home):
-    current = os.environ.copy()
     permitted = ('SystemRoot', 'SystemDrive', 'windir', 'COMSPEC', 'OS', 'PATHEXT', 'PROGRAMDATA',
                  'PUBLIC', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'NUMBER_OF_PROCESSORS',
                  'PROCESSOR_ARCHITECTURE', 'COMPUTERNAME')
-    result = {key: current[key] for key in permitted if key in current}
+    # os.environ is case-insensitive on Windows; a plain dict copy is not.
+    result = {key: os.environ[key] for key in permitted if key in os.environ}
     result.update(CODEX_HOME=str(home), USERPROFILE=str(home), HOME=str(home), APPDATA=str(home),
                   LOCALAPPDATA=str(home), TEMP=str(home), TMP=str(home),
-                  PATH=str(Path(current['SystemRoot']) / 'System32'), CODEX_DISABLE_OTEL='1')
+                  PATH=str(Path(os.environ['SystemRoot']) / 'System32'), CODEX_DISABLE_OTEL='1')
     return result
 
 
@@ -139,11 +139,16 @@ def launch_as(security, name, password, executable, arguments, workspace):
     return process
 
 
-def get_account_sid(name):
+def prepare_ordinary_account(name):
     # No secrets or caller-controlled shell fragments. The generated SAM name is ASCII alphanumeric.
     require(re.fullmatch(r'cdsq[a-f0-9]{12}', name) is not None, 'Invalid fixture account name')
     executable = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    command = f"$ErrorActionPreference='Stop'; (Get-LocalUser -Name '{name}').SID.Value"
+    command = (
+        f"$ErrorActionPreference='Stop'; $user=Get-LocalUser -Name '{name}'; "
+        "$group=Get-LocalGroup -SID 'S-1-5-32-545'; "
+        "if ($user.SID.Value -notin @(Get-LocalGroupMember -Group $group | ForEach-Object { $_.SID.Value })) "
+        "{ Add-LocalGroupMember -Group $group -Member $user }; $user.SID.Value"
+    )
     result = subprocess.run([str(executable), '-NoProfile', '-NonInteractive', '-Command', command],
                             capture_output=True, text=True, timeout=15, check=True)
     sid = result.stdout.strip()
@@ -292,7 +297,6 @@ async def verify_app_server(executable, home, workspace, url, token):
 
 async def verify_native(kernel, security, process, executable, workspace, app_home, url, token, expected_sid, report):
     headers = {'Authorization': 'Bearer ' + token}
-    child_handles = []
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8), trust_env=False) as session:
         connection = await connect(session, url, token, kernel, process.process)
         async with connection:
@@ -328,15 +332,17 @@ async def verify_native(kernel, security, process, executable, workspace, app_ho
             command = "[Console]::WriteLine('CDS_FIXTURE_PID='+$PID); Start-Sleep -Seconds 35"
             await owner.result('process/start', process_request(process_id,
                                [str(powershell), '-NoProfile', '-NonInteractive', '-Command', command], workspace))
+            handle = None
+            owned_child = False
             try:
-                state, output = await owner.read(process_id, marker=b'CDS_FIXTURE_PID=')
+                state, output = await owner.read(process_id, marker=b'\n')
                 match = re.search(r'CDS_FIXTURE_PID=(\d+)\b', output)
                 require(match is not None and not state['exited'], 'Owned executor command did not remain live')
                 pid = int(match[1])
-                handle = kernel.OpenProcess(0x100000 | 0x1000, False, pid)
+                handle = kernel.OpenProcess(0x100000 | 0x1000 | 1, False, pid)
                 check(handle, 'OpenProcess of bounded native fixture')
-                child_handles.append(handle)
                 require(sid_of(kernel, security, handle) == expected_sid, 'Live process token differs from executor identity')
+                owned_child = True
                 report['live_native_process_sid_verified'] = True
                 async with session.ws_connect(url, headers=headers) as other_ws:
                     other = Rpc(other_ws)
@@ -354,7 +360,13 @@ async def verify_native(kernel, security, process, executable, workspace, app_ho
                         'Native terminal state did not match Windows process exit')
                 report['owner_termination_confirmed_by_rpc_and_windows_handle'] = True
             finally:
-                for handle in child_handles:
+                if handle:
+                    if owned_child and kernel.WaitForSingleObject(handle, 0) == 0x102:
+                        with suppress(Exception):
+                            await owner.result('process/terminate', {'processId': process_id})
+                        if kernel.WaitForSingleObject(handle, 1500) == 0x102:
+                            kernel.TerminateProcess(handle, 17)
+                            kernel.WaitForSingleObject(handle, 1500)
                     kernel.CloseHandle(handle)
     await verify_app_server(executable, app_home, workspace, url, token)
     report['app_server_registered_executor_and_selected_it_in_thread'] = True
@@ -400,7 +412,7 @@ def main():
         if status:
             raise OSError(status, 'NetUserAdd ordinary disposable account')
         created_account = True
-        expected = get_account_sid(account)
+        expected = prepare_ordinary_account(account)
         require(sid_of(kernel, security, kernel.GetCurrentProcess()) != expected,
                 'Temporary account did not differ from the controller principal')
         grant_access(root, expected, 'RX')
