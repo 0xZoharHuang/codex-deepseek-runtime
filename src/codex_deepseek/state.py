@@ -178,7 +178,11 @@ class Store:
                 if credential is not None:
                     from .opaque_replay import remember_completed
                     try:
-                        remember_completed(self.db, credential, key, events.done.values())
+                        identity = getattr(events, 'opaque_replay_identity', None)
+                        if identity is None:
+                            remember_completed(self.db, credential, key, events.done.values())
+                        else:
+                            remember_completed(self.db, credential, key, events.done.values(), identity=identity)
                     except sqlite3.Error as error:
                         raise ProtocolError('Opaque reasoning evidence could not be saved') from error
 

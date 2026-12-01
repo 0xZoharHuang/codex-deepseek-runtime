@@ -44,6 +44,8 @@ def code_id(catalog,native_binary=None,home=None,provider_snapshot=None):
         image_config=Path(home)/'provider-state/image-transport.json'
         digest.update(b'image-transport-config\0'+(image_config.read_bytes() if image_config.exists() else b'disabled'))
     digest.update(b'credential-environment\0'+hashlib.sha256(os.environ.get('OPENROUTER_API_KEY','').strip().encode()).digest())
+    from .opaque_replay import IDENTITY_ENV
+    digest.update(b'replay-identity-environment\0'+hashlib.sha256(os.environ.get(IDENTITY_ENV, '').encode()).digest())
     for key in ['CODEX_CA_CERTIFICATE','SSL_CERT_FILE','SSL_CERT_DIR','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY',
                 'http_proxy','https_proxy','all_proxy','no_proxy']:
         digest.update(key.encode()+b'\0'+os.environ.get(key,'').encode()+b'\0')

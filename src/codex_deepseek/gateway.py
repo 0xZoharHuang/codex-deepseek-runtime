@@ -24,7 +24,8 @@ from .protocol import Events, MODEL, PROVIDER, SERIAL_PROVIDER, STRUCTURED_PROVI
 
 from .state import Store
 from .request_metadata import native_request_metadata
-from .opaque_replay import ROUTE_PREFIXES, opaque_items, require_route, verified_history
+from .opaque_replay import (ROUTE_PREFIXES, ReplayIdentity, ensure_replay_identity,
+                            has_legacy_history, opaque_items, require_route, verified_history)
 from . import thread_routes
 from .native_http import NativeTransport, NativeRawUnsupported, network_policy
 from .error_privacy import (response_headers, safe_error_body, error_body_fallback, sensitive_http_value,
@@ -465,6 +466,15 @@ class Gateway:
         self.token = token
         self.store = store
         self.catalog = catalog
+        self.replay_identity = None
+        if store is not None:
+            self.replay_identity = ReplayIdentity.from_environment(store.path, store.database_id)
+            with store.route_admission():
+                enrolled = ensure_replay_identity(store.db, self.replay_identity)
+                if self.replay_identity is not None and not enrolled:
+                    if has_legacy_history(store.db):
+                        raise ProtocolError('Migrate existing opaque history before enrolling this replay identity')
+                    ensure_replay_identity(store.db, self.replay_identity, enroll=True)
         self.runner = None
         self.port = None
         self.client = None
@@ -549,7 +559,8 @@ class Gateway:
     def _admit_opaque_history(self, body, headers, context, key, payload, registry,
                               manual_projection, primary_ordinary, native_request):
         origin, restored, omitted = verified_history(payload['input'], self.store.db, key,
-                                                    omit_official=manual_projection)
+                                                    omit_official=manual_projection,
+                                                    identity=self.replay_identity)
         if origin == STRUCTURED_PROVIDER and payload['provider']['only'] == [PROVIDER]:
             pin = thread_routes.get(self.store.db, context)
             if pin == {'provider': PROVIDER, 'origin': 'manual'}:
@@ -846,6 +857,7 @@ class Gateway:
                         if result['status'] != 'completed' or payload['provider']['only'][0] not in ROUTE_PREFIXES:
                             raise ProtocolError('Opaque reasoning requires completion on a supported DeepSeek route')
                         events.opaque_credential = captured_key
+                        events.opaque_replay_identity = self.replay_identity
                     result=next(event['response'] for event in reversed(normalized) if event['type']=='response.'+result['status'])
                     self.store.finish(receipt, result.get("status", "completed"), status, events,
                                       json.dumps(failure_detail) if failure_detail is not None else None)
@@ -904,6 +916,7 @@ class Gateway:
                             # The terminal is not authoritative until the full
                             # transport body, including compressed integrity, ends.
                             events.opaque_credential = captured_key
+                            events.opaque_replay_identity = self.replay_identity
                             opaque_terminal = True
                             continue
                         if events.terminal:
