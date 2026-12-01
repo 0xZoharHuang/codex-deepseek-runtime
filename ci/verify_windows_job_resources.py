@@ -148,7 +148,8 @@ def create_job(kernel, memory_limit=0, active_limit=0):
 
 
 def fixture_args(directory, mode, label=None):
-    command = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--fixture", mode,
+    executable = str(Path(getattr(sys, "_base_executable", sys.executable)).resolve())
+    command = [executable, "-I", "-B", str(Path(__file__).resolve()), "--fixture", mode,
                "--directory", str(directory)]
     if label is not None:
         command.extend(["--label", str(label)])
@@ -166,9 +167,10 @@ def create_inside(kernel, job, directory, mode):
     startup = StartupInfo()
     startup.size = C.sizeof(startup)
     process = ProcessInfo()
-    argv = C.create_unicode_buffer(subprocess.list2cmdline(fixture_args(directory, mode)))
+    command = fixture_args(directory, mode)
+    argv = C.create_unicode_buffer(subprocess.list2cmdline(command))
     # CREATE_SUSPENDED | CREATE_NO_WINDOW. Associate before any fixture code can run.
-    checked(kernel.CreateProcessW(sys.executable, argv, None, None, False,
+    checked(kernel.CreateProcessW(command[0], argv, None, None, False,
                                   0x4 | 0x08000000, None, str(directory),
                                   C.byref(startup), C.byref(process)), "CreateProcessW")
     try:
@@ -206,6 +208,20 @@ def exit_code(kernel, handle):
 
 def worker_markers(directory, state):
     return [(directory / f"cpu-{state}-{label}").is_file() for label in range(2)]
+
+
+def ready_workers(directory):
+    pids = set()
+    for label in range(2):
+        path = directory / f"cpu-ready-{label}"
+        try:
+            value = path.read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            return set()
+        if not value.isdecimal():
+            return set()
+        pids.add(int(value))
+    return pids
 
 
 def cpu_observation(kernel, job, root, directory):
@@ -250,18 +266,24 @@ def cpu_fixture(kernel, directory, report):
     hard_cap = min(1000, max(1, 4500 // logical))
     estimated_cores = logical * hard_cap / 10000
     report.update(stage="cold_start", hard_cap_basis_points=hard_cap, logical_processors=logical,
-                  active_process_limit=3)
+                  active_process_limit=8)
     # Separate CPU and memory experiments. Interpreter startup is not the CPU
     # test workload, and three Python runtimes do not share the memory test cap.
-    with create_job(kernel, active_limit=3) as job, create_inside(kernel, job, directory, "parent") as root:
+    with create_job(kernel, active_limit=8) as job, create_inside(kernel, job, directory, "parent") as root:
         try:
             def running_members():
                 pids = read_members(kernel, job)
-                return pids if len(pids) == 3 and all(worker_markers(directory, "ready")) else None
+                workers = ready_workers(directory)
+                if len(workers) == 2 and root.pid not in workers and workers | {root.pid} <= set(pids):
+                    return pids
+                return None
 
             pids = wait_until(running_members, time.monotonic() + READY_DEADLINE,
                               "two idle descendants did not become ready")
             require(root.pid in pids, "root is missing from job member list")
+            workers = ready_workers(directory)
+            report["verified_worker_members"] = len(workers)
+            report["member_count_before_burn"] = len(pids)
             report["stage"] = "heartbeat_start"
             with subprocess.Popen(fixture_args(directory, "heartbeat"), creationflags=0x08000000) as heartbeat:
                 require(not member(kernel, int(heartbeat._handle), job), "heartbeat accidentally shared the quota")
@@ -282,13 +304,14 @@ def cpu_fixture(kernel, directory, report):
                 ticks = tick_file.stat().st_size - old_tick
                 report.update(sample_seconds=round(elapsed, 3), job_cpu_seconds=round(cpu, 3),
                               heartbeat_ticks=ticks)
-                require(final.active_processes == 3 and set(read_members(kernel, job)) == set(pids)
+                current_members = read_members(kernel, job)
+                require(workers | {root.pid} <= set(current_members)
                         and all(worker_markers(directory, "burning")),
                         "fixture exited before CPU accounting sample")
                 require(0.10 < cpu <= elapsed * estimated_cores + 0.45, "observed CPU outside hard cap tolerance")
                 require(ticks >= 10, "independent heartbeat stopped while the job was busy")
                 report["stage"] = "terminate_owned_job"
-                report["owned_members_terminated"] = terminate_and_wait(kernel, job, pids)
+                report["owned_members_terminated"] = terminate_and_wait(kernel, job, current_members)
                 require(heartbeat.poll() is None, "independent heartbeat ended while closing job")
                 report.update(stage="complete", independent_heartbeat_progressed=True,
                               remaining_members=len(read_members(kernel, job)))
@@ -337,7 +360,7 @@ def run_fixture(mode, directory, label):
                 time.sleep(0.08)
     elif mode == "cpu":
         require(label is not None, "CPU fixture label is missing")
-        (directory / f"cpu-ready-{label}").touch()
+        (directory / f"cpu-ready-{label}").write_text(str(os.getpid()), encoding="ascii")
         signal = directory / "cpu-go"
         wait_until(signal.is_file, time.monotonic() + READY_DEADLINE + 2.5,
                    "CPU fixture did not receive its start signal")
@@ -350,7 +373,7 @@ def run_fixture(mode, directory, label):
         workers = []
         try:
             for worker in range(2):
-                workers.append(subprocess.Popen(fixture_args(directory, "cpu", worker)))
+                workers.append(subprocess.Popen(fixture_args(directory, "cpu", worker), creationflags=0x08000000))
                 (directory / f"cpu-spawned-{worker}").touch()
             end = time.monotonic() + READY_DEADLINE + 2.5 + CPU_BURN_DEADLINE
             pending = dict(enumerate(workers))

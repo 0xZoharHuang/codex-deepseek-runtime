@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
 import time
 import traceback
@@ -68,8 +69,12 @@ def args_for_worker(work, label, lifetime, *extra):
     argv = [str(Path(sys.executable).resolve(strict=True)), '-I', '-B', str(work / 'worker.py'), label, str(lifetime)]
     argv.extend(extra)
     if os.name == 'nt':
-        cmd = '& ' + ' '.join("'" + part.replace("'", "''") + "'" for part in argv)
-        shell = str(Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe')
+        # Use the fixed ordinary Windows shell. CALL keeps a quoted executable
+        # at the start from being interpreted as cmd.exe /C's outer quotes.
+        if any(any(char in part for char in '\r\n%&|<>^!') for part in argv):
+            raise ValueError('Unsafe path for the Windows terminal fixture')
+        cmd = 'call ' + subprocess.list2cmdline(argv)
+        shell = str(Path(os.environ['SystemRoot']) / 'System32/cmd.exe')
     else:
         cmd = 'exec ' + shlex.join(argv)
         shell = '/bin/bash'
@@ -110,6 +115,21 @@ def owned_process_alive(identity):
                 and process.status() != psutil.STATUS_ZOMBIE)
     except psutil.NoSuchProcess:
         return False
+
+
+def scrubbed_fixture_output(output, work):
+    """Bound diagnostics from our synthetic tool output and remove owned paths."""
+    output = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', output)
+    values = [Path(sys.executable).parent.parent, work.parent, Path(os.devnull).parent,
+              Path.home(), Path(os.environ.get('SystemRoot', '/missing-system-root'))]
+    for path in sorted(map(str, values), key=len, reverse=True):
+        if len(path) < 4:
+            continue
+        for spelling in {path, path.replace('\\', '/'), path.replace('\\', '\\\\')}:
+            output = re.sub(re.escape(spelling), '<owned-path>', output, flags=re.IGNORECASE)
+    output = re.sub(r'(?i)(?:bearer\s+|(?:sk-|ghp_|glpat-))[^\s"\']+', '<redacted>', output)
+    output = re.sub(r'[\x00-\x08\x0b-\x1f\x7f]', ' ', output)
+    return output.encode('utf-8', 'replace')[:500].decode('utf-8', 'ignore')
 
 
 async def eventually(predicate, *, timeout=8):
@@ -199,6 +219,8 @@ class ModelFixture:
                 'mentions_access_denied': 'access is denied' in output.casefold(),
                 'mentions_native_error': 'failed' in output.casefold() or 'error' in output.casefold(),
             }
+            if not session and not START_RE.search(output):
+                observation['tool_output']['synthetic_error_excerpt'] = scrubbed_fixture_output(output, self.work)
             if name == 'write_stdin':
                 assert session and session[1] == self.processes['A1']['session'], output
                 assert 'CDS_TICK_A1' in output, output
