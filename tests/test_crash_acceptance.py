@@ -38,14 +38,19 @@ def test_exact_active_native_stream_preserves_observation(channel):
     assert result['active_receipt_ids']==['receipt'] and result['observed_at']>0
 
 
-def test_receipts_require_running_status_and_exact_trace_identity(tmp_path):
+@pytest.mark.parametrize('legacy', [True, False], ids=['legacy-trace','native-sidecar'])
+def test_receipts_require_running_status_and_exact_trace_identity(tmp_path,legacy):
     state=tmp_path/'state.sqlite';trace=tmp_path/'trace';trace.mkdir()
     rows=[('exact','running'),('finished','completed'),('foreign','running'),('unwritten','running')]
     with closing(sqlite3.connect(state)) as db,db:
         db.execute('CREATE TABLE receipts(id TEXT,status TEXT)')
         db.executemany('INSERT INTO receipts VALUES (?,?)',rows)
     for rid,thread,turn in [('exact','thread','turn'),('finished','thread','turn'),('foreign','thread','other')]:
-        (trace/(rid+'-request.json')).write_text(json.dumps({'client_metadata':{'thread_id':thread,'turn_id':turn}}))
+        metadata={'thread_id':thread,'turn_id':turn}
+        payload={'client_metadata':metadata} if legacy else {'input':'synthetic payload'}
+        (trace/(rid+'-request.json')).write_text(json.dumps(payload))
+        if not legacy:
+            (trace/(rid+'-native-client-metadata.json')).write_text(json.dumps(metadata))
     assert running_turn_receipts(state,trace,'thread','turn')==['exact']
     assert running_turn_receipts(state,trace,'thread','missing')==[]
     # A leaked Windows connection prevents exclusive file retirement.

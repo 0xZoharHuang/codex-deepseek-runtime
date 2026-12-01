@@ -15,6 +15,7 @@ import uuid
 from verify_live import Peer,text,qa_sandbox_mode,prepare_workspace,workspace_path
 from process_acceptance import shell_command
 from host_execution_acceptance import host_execution_evidence
+from verification_request import trace_client_metadata
 
 
 def memory_output_files(home, version):
@@ -227,8 +228,10 @@ def message_texts(body,roles):
             for content in item['content'] if isinstance(content,dict) and isinstance(content.get('text'),str)]
 
 
-def turn_metadata(body):
-    value=body.get('client_metadata',{}).get('x-codex-turn-metadata','{}')
+def turn_metadata(body, *, client_metadata=None):
+    if client_metadata is None:
+        client_metadata=body.get('client_metadata',{})
+    value=client_metadata.get('x-codex-turn-metadata','{}')
     try:decoded=json.loads(value)
     except (TypeError,ValueError):return {}
     return decoded if isinstance(decoded,dict) else {}
@@ -237,12 +240,14 @@ def turn_metadata(body):
 def sample_context_evidence(paths,source,source_prompt,sample_prompt):
     evidence=[]
     for path in paths:
-        body=json.loads(path.read_text(encoding='utf-8'));metadata=turn_metadata(body)
+        body=json.loads(path.read_text(encoding='utf-8'))
+        client=trace_client_metadata(path,body)
+        metadata=turn_metadata(body,client_metadata=client)
         messages=message_texts(body,{'user'})
         tool_outputs=[item for item in body.get('input',[]) if isinstance(item,dict) and item.get('type') in {'function_call_output','custom_tool_call_output'}]
         if (metadata.get('thread_source')=='thread_sample' and metadata.get('history_initialization')=='warm_fork'
                 and metadata.get('forked_from_thread_id')==source
-                and metadata.get('thread_id')==body.get('client_metadata',{}).get('thread_id')
+                and metadata.get('thread_id')==client.get('thread_id')
                 and metadata.get('thread_id') not in {None,source}
                 and source_prompt in messages and messages[-1:]==[sample_prompt]
                 and any('NATIVE_LEDGER_VERIFIED' in json.dumps(item.get('output')) for item in tool_outputs)):
@@ -254,8 +259,10 @@ def sample_context_evidence(paths,source,source_prompt,sample_prompt):
 def cold_memory_evidence(paths,reader,summary_snapshots):
     evidence=[]
     for path in paths:
-        body=json.loads(path.read_text(encoding='utf-8'));metadata=turn_metadata(body)
-        if (body.get('client_metadata',{}).get('thread_id')!=reader or metadata.get('thread_id')!=reader
+        body=json.loads(path.read_text(encoding='utf-8'))
+        client=trace_client_metadata(path,body)
+        metadata=turn_metadata(body,client_metadata=client)
+        if (client.get('thread_id')!=reader or metadata.get('thread_id')!=reader
                 or metadata.get('history_initialization')!='new'):continue
         # Only native guidance counts. A later assistant reply or tool output
         # quoting a file does not establish memory injection on cold startup.

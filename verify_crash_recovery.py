@@ -9,6 +9,7 @@ import time
 import uuid
 from verify_live import Peer,text,qa_sandbox_mode,qa_command_sandbox
 from process_acceptance import python_command,evidence_root,fixture_identity,write_process_tree_fixture
+from verification_request import trace_client_metadata
 from codex_deepseek.processes import identity,matches,terminate
 def running_turn_receipts(state, trace, thread, turn):
     with closing(sqlite3.connect(state.as_uri()+'?mode=ro',uri=True)) as db:
@@ -17,8 +18,7 @@ def running_turn_receipts(state, trace, thread, turn):
     for (rid,) in active:
         request=trace/(rid+'-request.json')
         if not request.is_file():continue
-        payload=json.loads(request.read_text(encoding='utf-8'))
-        metadata=payload.get('client_metadata',{})
+        metadata=trace_client_metadata(request)
         if metadata.get('thread_id')==thread and metadata.get('turn_id')==turn:
             bound.append(rid)
     return bound

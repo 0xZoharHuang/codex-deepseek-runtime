@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 from .protocol_errors import ProtocolError
-from .native_context import native_runtime_context
+from .native_context import validate_native_runtime_context
 from .formats import parser as format_parser, validate as validate_format
 from .search import tool as search_tool
 
@@ -617,7 +617,9 @@ def prepare(body: dict, search_store: Any = None, *, ordinary_default_provider: 
         raise ProtocolError("Use stateless full-history Responses requests")
     if body.get("background"):
         raise ProtocolError("Provider background Responses jobs are unavailable")
-    result = copy.deepcopy(body)
+    # Codex provenance belongs to the native request and local receipts.
+    # OpenRouter's Responses schema has no client_metadata field.
+    result = copy.deepcopy({key: value for key, value in body.items() if key != "client_metadata"})
     # DeepSeek always allows parallel generation, but its OpenRouter endpoint does
     # not advertise the optional parameter. Omitting true preserves that behavior.
     serial = result.get("parallel_tool_calls") is False and bool(result.get("tools"))
@@ -629,14 +631,7 @@ def prepare(body: dict, search_store: Any = None, *, ordinary_default_provider: 
         if any(not isinstance(item, dict) for item in result['input']):
             raise ProtocolError("Responses input items must be objects")
         result["input"] = registry.history(result["input"], opaque_replay=opaque_replay)
-    context = native_runtime_context(body, headers=native_headers)
-    if context is not None:
-        if isinstance(result.get("input"), str):
-            result["input"] = [{"type": "message", "role": "user",
-                                "content": [{"type": "input_text", "text": result["input"]}]}]
-        if not isinstance(result.get("input"), list):
-            raise ProtocolError("Invalid native runtime context")
-        result["input"].append(context)
+    validate_native_runtime_context(body, headers=native_headers)
     by_name = {tool.get("name"):tool for tool in result["tools"] if tool.get("name")}
     for tool in registry.discovered:
         name=tool.get("name")

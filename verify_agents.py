@@ -7,6 +7,7 @@ import uuid
 
 from verify_live import Peer, prepare, text,qa_sandbox_mode
 from acceptance_assertions import parent_deliveries
+from verification_request import trace_client_metadata
 
 
 def main():
@@ -31,8 +32,11 @@ def main():
                 answers=[p for p in payloads if p.get('type')=='message' and p.get('role')=='assistant']
                 children.append({'id':meta['id'],'provider':meta.get('model_provider'),'called_tools':any(p.get('type') in {'function_call','custom_tool_call'} for p in payloads),'answers':answers})
         answer=text(items)
-        requests=[json.loads(path.read_text(encoding='utf-8')) for path in (root/'adapter-traces').glob('*-request.json')]
-        parent_requests=[request for request in requests if request.get('client_metadata',{}).get('thread_id')==thread]
+        parent_requests=[]
+        for path in (root/'adapter-traces').glob('*-request.json'):
+            request=json.loads(path.read_text(encoding='utf-8'))
+            if trace_client_metadata(path,request).get('thread_id')==thread:
+                parent_requests.append(request)
         deliveries=parent_deliveries(parent_requests,'/root/arithmetic',['CHILD-437','FOLLOWUP-OK'])
         completed=[event['params']['item'] for event in peer.events if event.get('method')=='item/completed' and event.get('params',{}).get('threadId')==thread and event['params'].get('item',{}).get('type')=='subAgentActivity' and event['params']['item'].get('kind')=='completed']
         child_completion_ids={item['id'] for item in completed if children and item.get('agentThreadId')==children[0]['id']}

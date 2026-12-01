@@ -95,7 +95,8 @@ def test_nested_delivery_requires_native_peer_identity_and_actual_message_kind()
         {'type':'input_text','text':json.dumps({'type':'agent_message','author':peer['author'],'recipient':peer['recipient']},ensure_ascii=False,separators=(',',':'))},
         *peer['content']]}
     sidecar = native_peer_trace_evidence(receipt, body, prepared, registry, native_request_metadata(body, {}))
-    records = {receipt: {'evidence': sidecar, 'prepared_request': prepared}}
+    records = {receipt: {'evidence': sidecar, 'prepared_request': prepared,
+                         'native_client_metadata': body['client_metadata']}}
     args = ('/root/auditor', '/root', 'MESSAGE', ['producer', 'integer'])
     proof = {'native_messages': [{'thread_id': owner, 'item': peer}], 'owner': owner}
     native = delivered_peer_messages([prepared], *args, **proof, native_peer_evidence=records)

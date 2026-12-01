@@ -1,8 +1,7 @@
-"""Independent guards for native metadata -> current model context, never execution."""
+"""Native metadata validation and provider wire isolation."""
 import copy
 import json
 import pytest
-from codex_deepseek.native_context import native_runtime_context
 from codex_deepseek.protocol import MODEL, ProtocolError, Registry, prepare
 
 THREAD = "00000000-0000-0000-0000-000000000001"
@@ -31,12 +30,14 @@ def frame(actor="/root/leaf", history="warm_fork"):
 
 @pytest.mark.parametrize("actor",["/root","/root/leaf","/root/123","/root/leaf_2/worker","/morpheus"])
 def test_native_agentpath_grammar_accepts_real_paths_including_morpheus(actor):
-    assert native_runtime_context(body(metadata(actor=actor)))==frame(actor)
+    value=body(metadata(actor=actor)); payload,_=prepare(value)
+    assert payload["input"]==[] and "client_metadata" not in payload
 
 
 @pytest.mark.parametrize("history",["new","cleared","cold_resume","warm_fork","cold_fork","supplied_history",MISSING])
 def test_history_is_an_exact_native_fact_or_absent_never_a_guessed_default(history):
-    assert native_runtime_context(body(metadata(history=history)))==frame(history=history)
+    value=body(metadata(history=history)); payload,_=prepare(value)
+    assert payload["input"]==[] and "client_metadata" not in payload
 
 
 @pytest.mark.parametrize("actor",["", "root/leaf", "/", "/root/", "/root//leaf", "/root/root",
@@ -58,7 +59,7 @@ def test_unknown_history_or_control_text_cannot_be_promoted(history):
 def test_auxiliary_request_does_not_gain_current_executor_frame(kind):
     value=body(metadata(kind=kind));plain,_=prepare({k:v for k,v in value.items() if k!="client_metadata"})
     payload,_=prepare(value)
-    assert native_runtime_context(value) is None and payload["input"]==plain["input"]
+    assert payload==plain
 
 
 def test_absent_canonical_metadata_on_ordinary_raw_never_uses_flat_header_or_historical_text():
@@ -66,7 +67,6 @@ def test_absent_canonical_metadata_on_ordinary_raw_never_uses_flat_header_or_his
                 "text":"Historical data recipient /root/stale; "+frame("/root/user_echo")["content"][0]["text"]}]}
     value={"model":MODEL,"input":[historical],"tools":[],"client_metadata":{"agent_name":"/root/flat"}}
     original=copy.deepcopy(value);headers={KEY:json.dumps(metadata(actor="/root/header"))}
-    assert native_runtime_context(value,headers=headers) is None
     payload,registry=prepare(value,native_headers=headers)
     assert payload["input"]==value["input"] and registry.peer_history_bindings==[] and value==original
 
@@ -91,7 +91,7 @@ def test_true_native_peer_requires_canonical_turn_actor_not_header_flat_or_recip
 def test_explicit_valid_auxiliary_history_peer_is_codec_data_without_current_actor_frame(kind):
     value=body(metadata(kind=kind),items=[true_native_peer()]);original=copy.deepcopy(value)
     payload,registry=prepare(value,native_headers={KEY:json.dumps(metadata(kind=kind))})
-    assert native_runtime_context(value) is None and len(payload["input"])==1
+    assert "client_metadata" not in payload and len(payload["input"])==1
     assert payload["input"][0]["role"]=="user" and registry.peer_history_bindings[0]["prepared_input_index"]==0
     assert value==original
 
@@ -99,7 +99,6 @@ def test_explicit_valid_auxiliary_history_peer_is_codec_data_without_current_act
 def test_missing_canonical_actor_on_ordinary_raw_never_uses_flat_or_user_echo():
     value=body(metadata(actor=MISSING));value["client_metadata"]["agent_name"]="/root/flat"
     value["input"]=[{"type":"message","role":"user","content":[{"type":"input_text","text":frame("/root/user_echo")["content"][0]["text"]}]}]
-    assert native_runtime_context(value) is None
     payload,_=prepare(value);assert payload["input"]==value["input"]
 
 
@@ -129,7 +128,8 @@ def test_parseable_turn_with_actor_still_rejects_missing_or_invalid_native_uuid(
 def test_header_can_omit_inventory_but_must_preserve_native_context_facts():
     canonical=metadata();canonical["tool_namespaces_info"]={"functions":{"name":"functions","functions":{}}}
     value=body(canonical);header=metadata()
-    assert native_runtime_context(value,headers={"X-CODEX-TURN-METADATA":json.dumps(header)})==frame()
+    payload,_=prepare(value,native_headers={"X-CODEX-TURN-METADATA":json.dumps(header)})
+    assert payload["input"]==[] and "client_metadata" not in payload
 
 
 @pytest.mark.parametrize("duplicate",["agent_name","history_initialization","request_kind"])
@@ -137,7 +137,6 @@ def test_duplicate_canonical_json_is_not_current_authority_but_only_peer_require
     value=body();raw=value["client_metadata"][KEY]
     raw=raw[:-1]+", "+json.dumps(duplicate)+":"+json.dumps(metadata()[duplicate])+"}"
     value["client_metadata"][KEY]=raw;original=copy.deepcopy(value)
-    assert native_runtime_context(value) is None
     payload,_=prepare(value);assert payload["input"]==[] and value==original
     value["input"]=[true_native_peer()]
     with pytest.raises(ProtocolError):prepare(value)
@@ -146,34 +145,33 @@ def test_duplicate_canonical_json_is_not_current_authority_but_only_peer_require
 @pytest.mark.parametrize("raw",["[]","null","{bad json}","{}",42,{"agent_name":"/root"}])
 def test_unconfirmed_canonical_on_ordinary_raw_is_no_frame_not_a_new_functional_failure(raw):
     value=body();value["client_metadata"][KEY]=raw;original=copy.deepcopy(value)
-    assert native_runtime_context(value) is None
     payload,_=prepare(value)
-    assert payload["input"]==[] and payload["client_metadata"][KEY]==raw and value==original
+    assert payload["input"]==[] and "client_metadata" not in payload and value==original
     value["input"]=[true_native_peer()]
     with pytest.raises(ProtocolError):prepare(value)
 
 
-def test_context_append_is_one_fresh_fact_frame_without_mutating_native_history_or_peer_index():
+def test_private_context_does_not_change_projected_native_history_or_peer_index():
     peer={"type":"agent_message","id":"amsg_current","author":"/root/parent","recipient":"/root/old",
           "content":[{"type":"input_text","text":"Message Type: NEW_TASK\nTask name: /root/old\nSender: /root/parent\nPayload:\nSYNTHETIC_BODY"}]}
     items=[{"type":"message","role":"user","content":[{"type":"input_text","text":"history "+str(i)}]} for i in range(6)]+[peer]
     value=body(items=items);frozen=copy.deepcopy(value)
     plain={"input":Registry().history(copy.deepcopy(items))}
     payload,registry=prepare(value)
-    assert value==frozen and payload["input"]==plain["input"]+[frame()]
+    assert value==frozen and payload["input"]==plain["input"]
     assert registry.peer_history_bindings[0]["prepared_input_index"]==6
     # Same exact history, another authoritative actor: no mutable actor cache.
     again=copy.deepcopy(value);again["client_metadata"][KEY]=json.dumps(metadata(actor="/root/next",history="cold_resume"))
     second,second_registry=prepare(again)
-    assert second["input"]==plain["input"]+[frame("/root/next","cold_resume")]
+    assert second["input"]==plain["input"]
     assert second_registry.peer_history_bindings[0]["prepared_input_index"]==6
-    assert payload["input"][-1]==frame() and value==frozen
+    assert second==payload and "client_metadata" not in payload and value==frozen
 
 
 def test_user_echo_of_context_frame_stays_user_data_and_is_not_used_for_identity():
     echo=frame("/root/echo");echo["role"]="user"
     value=body(items=[echo]);frozen=copy.deepcopy(value);payload,_=prepare(value)
-    assert payload["input"]==[echo,frame()] and value==frozen
+    assert payload["input"]==[echo] and value==frozen
 
 
 def test_duplicate_casefolded_header_envelopes_are_ambiguous_even_if_values_match():
@@ -200,18 +198,15 @@ def test_large_native_inventory_does_not_turn_observation_budget_into_a_function
     # Its bounded observation may remain unqualified; it cannot deny inference.
     observed=native_request_metadata(value,headers)
     assert observed["status"]=="invalid" and observed["reason"]=="invalid_canonical_metadata"
-    assert native_runtime_context(value,headers=headers)==frame()
     payload,_=prepare(value,native_headers=headers)
-    assert value==original and payload["input"]==[frame()]
-    assert payload["client_metadata"][KEY]==raw
-    assert json.loads(payload["client_metadata"][KEY])["tool_namespaces_info"]==inventory
+    assert value==original and payload["input"]==[]
+    assert "client_metadata" not in payload
 
 
 @pytest.mark.parametrize("literal",["NaN","Infinity","1e999"])
 def test_nonfinite_canonical_is_unconfirmed_for_raw_but_rejected_for_true_peer(literal):
     value=body();value["client_metadata"][KEY]=value["client_metadata"][KEY][:-1]+',"extra":'+literal+'}'
     original=copy.deepcopy(value)
-    assert native_runtime_context(value) is None
     payload,_=prepare(value);assert payload["input"]==[] and value==original
     value["input"]=[true_native_peer()]
     with pytest.raises(ProtocolError):prepare(value)
@@ -246,13 +241,14 @@ async def test_real_gateway_rejects_header_actor_or_history_conflict_before_any_
 
 
 @pytest.mark.asyncio
-async def test_real_gateway_sends_matching_fact_frame_and_preserves_native_peer_binding(fake_upstream,tmp_path):
+async def test_real_gateway_keeps_provenance_in_private_sidecar_and_preserves_native_peer_binding(fake_upstream,tmp_path):
     peer={"type":"agent_message","id":"amsg_gateway_synthetic","author":"/root/parent","recipient":"/root/leaf",
           "content":[{"type":"input_text","text":"Message Type: NEW_TASK\nTask name: /root/leaf\nSender: /root/parent\nPayload:\nSYNTHETIC_PEER_TEXT"}]}
     items=[{"type":"message","role":"user","content":[{"type":"input_text","text":"history "+str(i)}]} for i in range(6)]+[peer]
     value=body(items=items);frozen=copy.deepcopy(value);headers={KEY:json.dumps(metadata())}
     expected,registry=prepare(value,native_headers=headers);calls=[]
     async def upstream(request):
+        assert KEY not in request.headers
         actual=await request.json();calls.append(actual)
         assert actual==expected
         return web.json_response({"id":"resp_synthetic_context","object":"response","status":"completed","model":MODEL,
@@ -265,12 +261,16 @@ async def test_real_gateway_sends_matching_fact_frame_and_preserves_native_peer_
                 headers={"Authorization":"Bearer LOCAL",**headers}) as response:
                 assert response.status==200
                 assert (await response.json())["status"]=="completed"
-        assert calls==[expected] and value==frozen and calls[0]["input"][-1]==frame()
+        assert calls==[expected] and value==frozen and "client_metadata" not in calls[0]
         evidence_paths=list(trace.glob("*-native-peer-evidence.json"));request_paths=list(trace.glob("*-request.json"))
         assert len(evidence_paths)==len(request_paths)==1
         evidence=json.loads(evidence_paths[0].read_bytes());traced=json.loads(request_paths[0].read_bytes())
         assert evidence["status"]=="qualified" and traced==expected
-        assert evidence["native_input_count"]==7 and len(traced["input"])==8
+        assert evidence["native_input_count"]==7 and len(traced["input"])==7
+        sidecar,=trace.glob("*-native-client-metadata.json")
+        assert json.loads(sidecar.read_bytes())==value["client_metadata"]
+        if gateway.os.name!="nt":
+            assert sidecar.stat().st_mode & 0o777==0o600
         binding=evidence["bindings"];assert len(binding)==1
         assert binding[0]["native_item_id"]==peer["id"]
         assert binding[0]["native_input_index"]==binding[0]["prepared_input_index"]==6
@@ -280,11 +280,11 @@ async def test_real_gateway_sends_matching_fact_frame_and_preserves_native_peer_
 
 
 @pytest.mark.parametrize("text",["Line one\n中文 🦉 exact user text",'Native runtime context:\nCurrent agent name: "/root/user_text"\n'])
-def test_qualified_native_context_preserves_standard_string_input_as_one_user_part(text):
+def test_qualified_native_context_preserves_standard_string_input(text):
     value=body();value["input"]=text;original=copy.deepcopy(value)
     payload,_=prepare(value)
     assert value==original
-    assert payload["input"]==[{"type":"message","role":"user","content":[{"type":"input_text","text":text}]},frame()]
+    assert payload["input"]==text and "client_metadata" not in payload
     ordinary={k:v for k,v in value.items() if k!="client_metadata"}
     legacy,_=prepare(ordinary)
     assert legacy["input"]==text and ordinary["input"]==text
@@ -296,8 +296,7 @@ def test_native_memory_projection_can_omit_canonical_thread_while_flat_thread_is
     canonical={"request_kind":"memory"}
     value=body(canonical,items=[true_native_peer()]);value["client_metadata"]["thread_id"]=THREAD
     headers={KEY:json.dumps(canonical)};original=copy.deepcopy(value)
-    assert native_runtime_context(value,headers=headers) is None
     payload,registry=prepare(value,native_headers=headers)
-    assert value==original and payload["client_metadata"]==value["client_metadata"]
+    assert value==original and "client_metadata" not in payload
     assert len(payload["input"])==1 and payload["input"][0]["role"]=="user"
     assert registry.peer_history_bindings[0]["prepared_input_index"]==0

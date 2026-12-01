@@ -12,6 +12,7 @@ import uuid
 
 from verify_live import Peer,text
 from credential_acceptance import prepare_home,private_file,clear_fixture_secret_key
+from verification_request import trace_client_metadata
 
 SOURCE=Path(__file__).resolve().parent
 
@@ -44,7 +45,7 @@ def read_fixture_events(root,timeout=5):
 def _oauth_receipt_ids(peer,thread,turn):
     ids=[]
     for path in (peer.root/'adapter-traces').glob('*-request.json'):
-        metadata=json.loads(path.read_text(encoding='utf-8')).get('client_metadata',{})
+        metadata=trace_client_metadata(path)
         if metadata.get('thread_id')==thread and metadata.get('turn_id')==turn:
             ids.append(path.name.removesuffix('-request.json'))
     return ids

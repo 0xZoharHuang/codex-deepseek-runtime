@@ -91,7 +91,8 @@ def test_cancelled_receipt_fails_without_waiting(tmp_path,monkeypatch):
     assert not safety.wait_guardian_classifications(root,'thread',samples)['passed']
 
 
-def test_samples_bind_current_parent_turn_and_both_native_call_ids(tmp_path):
+@pytest.mark.parametrize('legacy',[True,False],ids=['legacy-trace','native-sidecar'])
+def test_samples_bind_current_parent_turn_and_both_native_call_ids(tmp_path,legacy):
     root=tmp_path;traces=root/'adapter-traces';traces.mkdir();sessions=root/'home/sessions';sessions.mkdir(parents=True)
     samples,_=fixtures()
     outer={'type':'response_item','payload':{'type':'custom_tool_call','call_id':'call0','name':'exec','input':'run()','internal_chat_message_metadata_passthrough':{'turn_id':'turn'}}}
@@ -99,7 +100,13 @@ def test_samples_bind_current_parent_turn_and_both_native_call_ids(tmp_path):
     for i,sample in enumerate(samples):
         payload={'prompt_cache_key':'guardian-v2:thread','model':'deepseek/deepseek-v4.1-flash-1017','provider':{'only':['deepseek']},
                  'client_metadata':{'parent_turn_id':'turn'},'input':[{'role':'user','content':[{'type':'input_text','text':'>>> APPROVAL REQUEST START\n'},{'type':'input_text','text':json.dumps(sample['action'])},{'type':'input_text','text':'>>> APPROVAL REQUEST END\n'}]}]}
-        (traces/('r'+str(i)+'-request.json')).write_text(json.dumps(payload))
+        stem='r'+str(i)
+        if not legacy:
+            (traces/(stem+'-native-client-metadata.json')).write_text(
+                json.dumps(payload.pop('client_metadata')),encoding='utf-8')
+        (traces/(stem+'-request.json')).write_text(json.dumps(payload),encoding='utf-8')
+    if not legacy:
+        payload['client_metadata']={'parent_turn_id':'turn'}
     stale=deepcopy(payload);stale['client_metadata']['parent_turn_id']='old'
     (traces/'old-request.json').write_text(json.dumps(stale))
     events=[{'method':'item/completed','params':{'threadId':'thread','turnId':'turn','item':{'type':'commandExecution','id':'call1','commandActions':[{'command':'python fixture.py'}]}}}]

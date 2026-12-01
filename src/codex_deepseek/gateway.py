@@ -741,6 +741,10 @@ class Gateway:
             if trace:
                 private_directory(trace)
                 private_write(trace / (receipt + "-request.json"),json.dumps(payload, ensure_ascii=False, indent=2))
+                client_metadata = body.get("client_metadata")
+                if isinstance(client_metadata, dict):
+                    private_write(trace / (receipt + "-native-client-metadata.json"),
+                                  json.dumps(client_metadata, ensure_ascii=True, indent=2))
                 write_native_peer_trace_evidence(trace, receipt, body, payload, registry, native_request)
             if self.images is not None:
                 await self.client.require_raw()

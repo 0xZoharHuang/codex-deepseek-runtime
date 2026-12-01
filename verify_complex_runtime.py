@@ -18,6 +18,7 @@ import subprocess
 from acceptance_assertions import (complete_work_patch, current_browser_evidence,
                                    real_work_input_hashes, real_work_input_names, real_work_tools_binding)
 from install import valid_release, _support
+from verification_request import trace_client_metadata
 from verify_real_work import native_reviewer_completions
 
 canonical = _support.comparison_path
@@ -25,7 +26,7 @@ canonical = _support.comparison_path
 VERSION = 2
 HELPERS = ('verify_complex_runtime.py', 'acceptance_assertions.py', 'install.py',
            'host_execution_acceptance.py', 'real_work_imports.py', 'verify_real_work.py',
-           'verify_live.py', 'windows_acceptance_setup.py', 'qa_workspace.py')
+           'verify_live.py', 'windows_acceptance_setup.py', 'qa_workspace.py', 'verification_request.py')
 
 
 def sha(path):
@@ -738,7 +739,8 @@ def reconstruct_case(root, entry):
     # never prompt_cache_key, which is intentionally shared by nested agents.
     outputs, provider_requests, function_calls = {}, {}, {}
     for path in sorted((root/'adapter-traces').glob('*-request.json')):
-        payload = load(path); meta = payload.get('client_metadata', {})
+        payload = load(path)
+        meta = trace_client_metadata(path, payload, load=load)
         request_id = path.name.removesuffix('-request.json')
         provider_requests[request_id] = {'thread': meta.get('thread_id'), 'turn': meta.get('turn_id'), 'model': payload.get('model')}
         for item in payload.get('input', []):

@@ -1,7 +1,6 @@
-"""Per-request native identity facts for a provider wire, never native history."""
+"""Validate native request identity at the local adapter boundary."""
 from __future__ import annotations
 
-import json
 import re
 import uuid
 
@@ -57,8 +56,8 @@ def _validate_facts(metadata):
             raise ValueError("invalid history mode")
 
 
-def native_runtime_context(body, *, headers=None):
-    """Render current facts only; legacy unknown observations remain nonblocking.
+def validate_native_runtime_context(body, *, headers=None):
+    """Check consistency without projecting request provenance into model input.
 
     Actual typed AgentMessage input requires an identified native turn, unless
     canonical metadata proves this is auxiliary history rather than execution.
@@ -111,10 +110,3 @@ def native_runtime_context(body, *, headers=None):
                         raise ValueError("context header conflict")
     except (ValueError, TypeError, AttributeError, RecursionError):
         raise ProtocolError(_ERROR) from None
-    if not actor_turn:
-        return None
-    text = "Native runtime context:\nCurrent agent name: " + json.dumps(metadata["agent_name"], ensure_ascii=False) + "\n"
-    if "history_initialization" in metadata:
-        text += "History initialization: " + json.dumps(metadata["history_initialization"], ensure_ascii=False) + "\n"
-    return {"type": "message", "role": "developer",
-            "content": [{"type": "input_text", "text": text}]}

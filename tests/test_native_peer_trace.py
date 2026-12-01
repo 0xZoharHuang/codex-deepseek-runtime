@@ -28,7 +28,8 @@ def fixture(*, peer=None, items=None, owner=OWNER):
                 'agent_name':'/root/auditor','history_initialization':'new'})}}
     payload, registry = prepare(body)
     evidence = gateway.native_peer_trace_evidence(RECEIPT, body, payload, registry, native_request_metadata(body, {}))
-    return peer, body, payload, registry, {RECEIPT:{'evidence':evidence,'prepared_request':payload}}
+    paired={'evidence':evidence,'prepared_request':payload,'native_client_metadata':body['client_metadata']}
+    return peer, body, payload, registry, {RECEIPT:paired}
 
 
 def delivered(peer, payload, records, *, native=None):
@@ -212,12 +213,23 @@ def test_sidecar_is_bounded_and_does_not_copy_peer_plaintext():
     assert len(json.dumps(evidence,ensure_ascii=False,indent=2).encode())<=65536
 
 
-def test_reader_receipt_join_and_legacy_trace_rejection(tmp_path):
+@pytest.mark.parametrize('legacy',[True,False],ids=['legacy-trace','native-sidecar'])
+def test_reader_receipt_join_and_legacy_trace_rejection(tmp_path,legacy):
     peer,body,payload,registry,records=fixture()
+    metadata_path=tmp_path/(RECEIPT+'-native-client-metadata.json')
+    if legacy:
+        payload['client_metadata']=body['client_metadata']
+    else:
+        gateway.private_write(metadata_path,json.dumps(body['client_metadata']))
     gateway.private_write(tmp_path/(RECEIPT+'-request.json'),json.dumps(payload))
     assert load_native_peer_evidence(tmp_path)=={}
     gateway.write_native_peer_trace_evidence(tmp_path,RECEIPT,body,payload,registry,native_request_metadata(body,{}))
     loaded=load_native_peer_evidence(tmp_path);assert delivered(peer,payload,loaded)
+    if not legacy:
+        metadata_path.write_text(json.dumps({'x-codex-turn-metadata':json.dumps(
+            {'thread_id':OWNER,'turn_id':OTHER,'request_kind':'turn'})}),encoding='utf-8')
+        assert delivered(peer,payload,load_native_peer_evidence(tmp_path))==[]
+        metadata_path.write_text(json.dumps(body['client_metadata']),encoding='utf-8')
     path=tmp_path/(RECEIPT+'-native-peer-evidence.json')
     path.write_text('{"schema_version":1,"schema_version":1}',encoding='utf8')
     assert 'error' in load_native_peer_evidence(tmp_path)[RECEIPT]

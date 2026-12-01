@@ -4,7 +4,7 @@
 
 每条记录只包含 `version`、Unix 秒时间 `completed_at`、`duration_seconds`、HTTP `method`、不含 query 的 `path`、布尔 `upgrade_websocket`、HTTP `status`。不会记录其他请求头、认证、请求体或响应体；`upgrade_websocket` 只表示收到的 Upgrade 字段是否包含 websocket，并不表示服务接受了升级。记录使用既有私有目录和原子写入方法。路径本身仍可能包含私人项目名称。
 
-**这并不使整个 trace 目录成为可公开材料。** 同一模式已有的 `*-request.json` 等文件仍包含敏感请求上下文。完成受控排查后关闭 trace，按项目既有证据保留和清理策略处理，不能把原始目录直接公开。
+**这并不使整个 trace 目录成为可公开材料。** 同一模式的 `*-request.json` 等文件仍包含敏感请求上下文。v0.7.16 起，原生 `client_metadata` 单独写入同一回执 ID 的私有 `*-native-client-metadata.json`；它不属于上游请求。完成受控排查后关闭 trace，按项目既有证据保留和清理策略处理，不能把原始目录直接公开。
 
 验证前端请求覆盖时，必须先在同一运行实例和观测窗口发出已知 `GET /v1/responses` + `Upgrade: websocket` 正控，确认收到 405，并在 front 记录中看到 GET/405/true；再匹配实际完成的 POST/SSE、主请求及辅助请求。需要保留窗口起止、原始文件清单和请求/回执对应情况。只有文件为空，不能据此声称没有 WebSocket 请求。收尾前尚未完成的请求、未解析成 HTTP 的 TCP 连接以及套接字帧不属于此完成请求日志的计数范围。
 

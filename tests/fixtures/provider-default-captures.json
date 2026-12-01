@@ -917,16 +917,6 @@
                 "text": "Message Type: MESSAGE\nOwned peer evidence."
               }
             ]
-          },
-          {
-            "type": "message",
-            "role": "developer",
-            "content": [
-              {
-                "type": "input_text",
-                "text": "Native runtime context:\nCurrent agent name: \"/root\"\nHistory initialization: \"new\"\n"
-              }
-            ]
           }
         ],
         "tools": [
@@ -947,9 +937,6 @@
           ],
           "allow_fallbacks": false,
           "require_parameters": true
-        },
-        "client_metadata": {
-          "x-codex-turn-metadata": "{\"request_kind\":\"turn\",\"thread_id\":\"00000000-0000-0000-0000-000000000001\",\"turn_id\":\"00000000-0000-0000-0000-000000000002\",\"agent_name\":\"/root\",\"history_initialization\":\"new\"}"
         }
       },
       "registry": {

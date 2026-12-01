@@ -19,6 +19,7 @@ import uuid
 from urllib.parse import unquote
 from verify_live import Peer,text,prepare_workspace,workspace_path
 from process_acceptance import python_command,shell_command
+from verification_request import trace_client_metadata
 
 
 class Audit:
@@ -536,8 +537,11 @@ def control(a):
         response=a.call('turn/settings/update',{'threadId':held,'turnId':turn,'effort':'high'})
         for message in pending:original_send(message)
         pending.clear();items=a.peer.complete(held,start)
-        requests=[json.loads(p.read_text()) for p in (a.root/'adapter-traces').glob('*-request.json')]
-        requests=[p for p in requests if p.get('client_metadata',{}).get('thread_id')==held]
+        requests=[]
+        for path in (a.root/'adapter-traces').glob('*-request.json'):
+            payload=json.loads(path.read_text(encoding='utf-8'))
+            if trace_client_metadata(path,payload).get('thread_id')==held:
+                requests.append(payload)
         return {'response':response,'answer':text(items),'inference_efforts':[p.get('reasoning') for p in requests]}
     try:a.verify('turn/settings/update',update_turn,lambda r:r['response']['status']=='applied' and 'BARRIER_RELEASED' in r['answer'] and {'effort':'high'} in r['inference_efforts'])
     finally:
@@ -548,8 +552,11 @@ def control(a):
     def guardian_approval():
         response=a.call('thread/approveGuardianDeniedAction',{'threadId':guardian,'event':event})
         items=a.peer.turn(guardian,'Do not use tools, execute commands or delegate. Read the preceding Guardian approved-action context and quote the exact approved command. This checks context delivery only.')
-        requests=[json.loads(p.read_text()) for p in (a.root/'adapter-traces').glob('*-request.json')]
-        matching=[p for p in requests if p.get('client_metadata',{}).get('thread_id')==guardian]
+        matching=[]
+        for path in (a.root/'adapter-traces').glob('*-request.json'):
+            payload=json.loads(path.read_text(encoding='utf-8'))
+            if trace_client_metadata(path,payload).get('thread_id')==guardian:
+                matching.append(payload)
         return {'response':response,'answer':text(items),'native_approved_context_forwarded':any(marker in json.dumps(p['input']) and 'The user has manually approved a specific action' in json.dumps(p['input']) for p in matching),'command_executed':any(x.get('type')=='commandExecution' for x in items),'fixture_kind':'valid serialized denial event; does not claim this test produced an automatic Guardian denial'}
     a.verify('thread/approveGuardianDeniedAction',guardian_approval,lambda r:marker in r['answer'] and r['native_approved_context_forwarded'] and not r['command_executed'])
     a.call('thread/archive',{'threadId':queued})

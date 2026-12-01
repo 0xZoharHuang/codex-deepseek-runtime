@@ -193,10 +193,14 @@ def test_sample_requires_native_fork_identity_and_loaded_source_history(tmp_path
 
 
 @pytest.mark.parametrize('role',['system','developer'])
-def test_cold_read_binds_exact_nonempty_artifact_to_new_thread_guidance(tmp_path,role):
+@pytest.mark.parametrize('legacy',[True,False],ids=['legacy-trace','native-sidecar'])
+def test_cold_read_binds_exact_nonempty_artifact_to_new_thread_guidance(tmp_path,role,legacy):
     summary='项目使用整分记账，重复请求保持原账目。'
     body={'client_metadata':metadata('reader',history_initialization='new'),
           'input':[message(role,'Native memory guidance\n'+summary),message('user','Read memory')]}
+    if not legacy:
+        sidecar=tmp_path/'fixture-native-client-metadata.json'
+        sidecar.write_text(json.dumps(body.pop('client_metadata')),encoding='utf-8')
     path=request(tmp_path,body)
     evidence=audit.cold_memory_evidence([path],'reader',{'home/memories/memory_summary.md':summary})
     assert len(evidence)==1

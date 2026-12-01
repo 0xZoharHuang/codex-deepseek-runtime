@@ -17,6 +17,7 @@ import uuid
 from verify_live import Peer, prepare, text
 from codex_deepseek.processes import identity,matches,terminate
 from process_acceptance import python_command,shell_command,fixture_identity,write_process_tree_fixture
+from verification_request import trace_client_metadata
 
 
 def approval_execution_evidence(events,thread,turn,marker):
@@ -84,7 +85,7 @@ def guardian_classifier_samples(root,thread,turn,events):
     for path in sorted((root/'adapter-traces').glob('*-request.json')):
         payload=json.loads(path.read_text())
         if payload.get('prompt_cache_key')!='guardian-v2:'+thread:continue
-        metadata=payload.get('client_metadata',{})
+        metadata=trace_client_metadata(path,payload)
         if metadata.get('parent_turn_id')!=turn:continue
         action=guardian_planned_action(payload);ids=set();direct=False
         for record in records:
@@ -288,7 +289,8 @@ def guardian_approval_evidence(root,thread,turn,approval,events=()):
         if review.get('decisionSource')!='agent':return {**detail,'error':'Synchronous decision did not come from the native reviewer'}
         candidates=[]
         for path in sorted((root/'adapter-traces').glob('*-request.json')):
-            payload=json.loads(path.read_text());metadata=payload.get('client_metadata',{})
+            payload=json.loads(path.read_text(encoding='utf-8'))
+            metadata=trace_client_metadata(path,payload)
             if payload.get('prompt_cache_key')!='guardian:'+thread or metadata.get('parent_turn_id')!=turn:continue
             planned=guardian_planned_action(payload)
             if (planned.get('tool')!='exec_command' or planned.get('command')!=shlex.split(action.get('command',''))

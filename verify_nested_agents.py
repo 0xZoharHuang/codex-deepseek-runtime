@@ -6,6 +6,7 @@ from pathlib import Path
 import uuid
 from verify_live import Peer,text,qa_sandbox_mode
 from codex_deepseek.request_metadata import native_request_metadata
+from verification_request import trace_client_metadata
 
 
 
@@ -102,8 +103,11 @@ def load_native_peer_evidence(trace_dir):
             prepared = trace_dir / (receipt + "-request.json")
             if prepared.is_symlink():
                 raise ValueError("linked prepared request")
-            records[receipt] = {"evidence": evidence,
-                                "prepared_request": _strict_json_loads(prepared.read_bytes())}
+            request = _strict_json_loads(prepared.read_bytes())
+            client = trace_client_metadata(
+                prepared, request, load=lambda path: _strict_json_loads(path.read_bytes()))
+            records[receipt] = {"evidence": evidence, "prepared_request": request,
+                                "native_client_metadata": client}
         except (OSError, ValueError, TypeError, RecursionError):
             records[receipt] = {"error": "invalid_or_missing_native_peer_evidence_pair"}
     return records
@@ -162,7 +166,8 @@ def delivered_peer_messages(requests, recipient, sender, kind, markers, *, nativ
                     or not isinstance(items, list)
                     or evidence["prepared_input_sha256"] != _canonical_json_sha256(items)):
                 continue
-            metadata = native_request_metadata(request, {})
+            client = paired.get("native_client_metadata", request.get("client_metadata"))
+            metadata = native_request_metadata({"client_metadata": client}, {})
             original_metadata = evidence["native_request"]
             if (metadata.get("status") != "recognized" or metadata.get("request_kind") != "turn"
                     or metadata.get("thread_id") != owner or not isinstance(original_metadata, dict)

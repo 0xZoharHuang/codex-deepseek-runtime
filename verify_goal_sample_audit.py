@@ -8,6 +8,7 @@ import time
 import uuid
 
 from verify_live import Peer,text,qa_sandbox_mode
+from verification_request import trace_client_metadata
 
 
 def main():
@@ -60,7 +61,7 @@ def main():
         continuation_ids=set()
         for path in (root/'adapter-traces').glob('*-request.json'):
             body=json.loads(path.read_text(encoding='utf-8'))
-            if body.get('client_metadata',{}).get('thread_id')!=goal_thread:continue
+            if trace_client_metadata(path,body).get('thread_id')!=goal_thread:continue
             for item in body.get('input',[]):
                 if item.get('type')=='message' and item.get('role')=='user' and any('<codex_internal_context source="goal">' in content.get('text','') for content in item.get('content',[]) if isinstance(content,dict)):
                     continuation_ids.add(item.get('id'))

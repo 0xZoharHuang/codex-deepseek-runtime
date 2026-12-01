@@ -582,7 +582,7 @@ def test_additional_tools_reject_unknown_roles_without_inventing_authority(role)
         prepare(request([], input=[declaration]))
 
 
-def test_native_identity_fact_appends_after_history_without_changing_peer_source_binding():
+def test_native_identity_stays_local_without_changing_peer_source_binding():
     metadata = {"request_kind": "turn", "thread_id": "00000000-0000-0000-0000-000000000001",
                 "turn_id": "00000000-0000-0000-0000-000000000002",
                 "agent_name": "/root/producer/totals", "history_initialization": "warm_fork"}
@@ -594,12 +594,8 @@ def test_native_identity_fact_appends_after_history_without_changing_peer_source
     original = json.loads(json.dumps(body))
     payload, registry = prepare(body, native_headers={"x-codex-turn-metadata": json.dumps(metadata)})
     assert body == original
-    assert len(payload["input"]) == 2
-    assert payload["input"][-1] == {
-        "type": "message", "role": "developer", "content": [{"type": "input_text", "text":
-            'Native runtime context:\nCurrent agent name: "/root/producer/totals"\n'
-            'History initialization: "warm_fork"\n'}],
-    }
+    assert len(payload["input"]) == 1
+    assert "client_metadata" not in payload
     assert registry.peer_history_bindings == [{
         "native_item_id": peer["id"], "native_peer_sha256": peer_history_digest(peer),
         "prepared_input_index": 0,
