@@ -401,11 +401,20 @@ def main():
         workspace.mkdir()
         app_home = root / 'controller'
         app_home.mkdir()
-        binary_directory = root / 'executor'
-        binary_directory.mkdir()
+        package = root / 'executor'
+        binary_directory = package / 'bin'
+        binary_directory.mkdir(parents=True)
         staged = binary_directory / 'codex.exe'
         shutil.copyfile(executable, staged)
         require(digest(staged) == report['native_sha256'], 'Staged native executor differs from the installed artifact')
+        # InstallContext locates release metadata relative to the executable.
+        # Preserve the installed bin/ layout and manifest so the native executor
+        # reports this release, not the source-build fallback version 0.0.0.
+        manifest = executable.parent.parent / 'codex-package.json'
+        staged_manifest = package / manifest.name
+        shutil.copyfile(manifest, staged_manifest)
+        require(digest(staged_manifest) == digest(manifest), 'Staged native manifest differs from the installed artifact')
+        report['native_package_manifest_sha256'] = digest(staged_manifest)
         info = UserInfo(account, password, 0, 1, None, None, 0x01 | 0x200 | 0x10000, None)
         argument = W.DWORD()
         status = users.NetUserAdd(None, 1, C.byref(info), C.byref(argument))
