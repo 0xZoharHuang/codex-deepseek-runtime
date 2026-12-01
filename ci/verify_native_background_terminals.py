@@ -281,12 +281,19 @@ async def verify(root, binary, helper, sandbox):
                 configure(home, gateway.port)
                 config = home / 'config.toml'
                 configured = config.read_text('utf-8').replace('sandbox_mode="read-only"', 'sandbox_mode=' + json.dumps(sandbox))
-                config.write_text(configured.replace(
-                    '[features]\n', '[features]\nshell_tool=true\nunified_exec=true\ncode_mode=false\ncode_mode_only=false\n'), 'utf-8')
+                configured = configured.replace(
+                    '[features]\n', '[features]\nshell_tool=true\nunified_exec=true\ncode_mode=false\ncode_mode_only=false\n')
+                if os.name == 'nt':
+                    # Explicitly select the native restricted-token backend. A read-only policy
+                    # without an OS backend forces unmatched commands to request approval.
+                    configured += '\n[windows]\nsandbox="unelevated"\nallow_mxc=false\n'
+                config.write_text(configured, 'utf-8')
                 try:
                     peer = await asyncio.to_thread(Peer, root, command=[str(binary)],
                                                  environment=environment(home, gateway.port))
                     proof['native_sandbox_config'] = peer.sandbox_evidence
+                    if os.name == 'nt':
+                        assert peer.sandbox_evidence['windows_backend_config']['sandbox'] == 'unelevated'
                     A, B = await asyncio.to_thread(peer.new), await asyncio.to_thread(peer.new)
                     assert A != B
                     async def call(method, parameters):
@@ -413,8 +420,17 @@ async def verify(root, binary, helper, sandbox):
                     proof['status'] = 'passed'
                 finally:
                     if peer is not None:
+                        proof['declined_command_approvals'] = [
+                            {'kind': c['params'].get('kind'), 'itemId': c['params'].get('itemId'),
+                             'reason': scrubbed_fixture_output(c['params'].get('reason') or '', work)}
+                            for c in peer.callbacks if c.get('method') == 'item/commandExecution/requestApproval'
+                        ]
                         await asyncio.to_thread(peer.close)
                         proof['native_exit_code'] = peer.process.returncode
+    except Exception as error:
+        proof['status'] = 'failed'
+        proof['error_type'] = type(error).__name__
+        raise
     finally:
         await runner.cleanup()
         gateway_module.UPSTREAM = original_upstream
