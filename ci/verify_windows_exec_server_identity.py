@@ -207,14 +207,14 @@ class Rpc:
             cursor = result['nextSeq'] - 1
             if exit_required and result['closed'] and result['exited']:
                 return result, collected.decode('ascii', 'replace')
-            if marker is not None and marker in collected:
+            if marker is not None and (marker.search(collected) or result['exited']):
                 return result, collected.decode('ascii', 'replace')
         raise TimeoutError('Native executor produced no expected process state before deadline')
 
 
 def process_request(process_id, argv, workspace):
     return {'processId': process_id, 'argv': argv, 'cwd': workspace.as_uri(),
-            'env': {'SystemRoot': os.environ['SystemRoot'], 'PATH': str(Path(os.environ['SystemRoot']) / 'System32')},
+            'env': scope_env(workspace),
             'tty': False, 'pipeStdin': False, 'arg0': None}
 
 
@@ -330,13 +330,20 @@ async def verify_native(kernel, security, process, executable, workspace, app_ho
             process_id = 'bounded-live-command'
             powershell = system / 'WindowsPowerShell/v1.0/powershell.exe'
             command = "[Console]::WriteLine('CDS_FIXTURE_PID='+$PID); Start-Sleep -Seconds 35"
+            encoded = base64.b64encode(command.encode('utf-16-le')).decode('ascii')
             await owner.result('process/start', process_request(process_id,
-                               [str(powershell), '-NoProfile', '-NonInteractive', '-Command', command], workspace))
+                               [str(powershell), '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], workspace))
             handle = None
             owned_child = False
             try:
-                state, output = await owner.read(process_id, marker=b'\n')
+                state, output = await owner.read(process_id, marker=re.compile(rb'(?m)^CDS_FIXTURE_PID=\d+\r?\n'))
                 match = re.search(r'CDS_FIXTURE_PID=(\d+)\b', output)
+                if match is None or state['exited']:
+                    # This is only the fixed PowerShell fixture's output, never
+                    # user command material. Scrub the temporary workspace path.
+                    excerpt = re.sub(re.escape(str(workspace)), '[fixture-workspace]', output, flags=re.IGNORECASE)
+                    report['live_fixture_failure'] = {'exit_code': state['exitCode'], 'closed': state['closed'],
+                                                      'output_excerpt': excerpt[:280]}
                 require(match is not None and not state['exited'], 'Owned executor command did not remain live')
                 pid = int(match[1])
                 handle = kernel.OpenProcess(0x100000 | 0x1000 | 1, False, pid)
