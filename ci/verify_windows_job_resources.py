@@ -15,7 +15,8 @@ import time
 
 MIB = 1024 * 1024
 JOB_MEMORY = 80 * MIB
-CPU_DEADLINE = 7.5
+READY_DEADLINE = 5.0
+CPU_BURN_DEADLINE = 4.5
 
 
 class BasicLimits(C.Structure):
@@ -115,24 +116,32 @@ def query_job(kernel, job, info_class, structure):
     return data
 
 
+def set_cpu_cap(kernel, job, cpu_rate):
+    expected = CpuRate(0x1 | 0x4, cpu_rate)  # ENABLE | HARD_CAP
+    set_job(kernel, job, 15, expected)
+    observed = query_job(kernel, job, 15, CpuRate)
+    require((observed.flags, observed.rate) == (expected.flags, expected.rate),
+            "job hard CPU cap failed readback")
+
+
 @contextmanager
-def create_job(kernel, cpu_rate=None):
+def create_job(kernel, memory_limit=0, active_limit=0):
     job = checked(kernel.CreateJobObjectW(None, None), "CreateJobObjectW")
     try:
         limits = ExtendedLimits()
-        # KILL_ON_JOB_CLOSE and JOB_MEMORY. Do not enable breakaway or handle inheritance.
-        limits.basic.flags = 0x2000 | 0x200
-        limits.job_memory = JOB_MEMORY
+        # KILL_ON_JOB_CLOSE. Do not enable breakaway or handle inheritance.
+        limits.basic.flags = 0x2000
+        if memory_limit:
+            limits.basic.flags |= 0x200  # JOB_MEMORY
+            limits.job_memory = memory_limit
+        if active_limit:
+            limits.basic.flags |= 0x8  # ACTIVE_PROCESS
+            limits.basic.active_process_limit = active_limit
         set_job(kernel, job, 9, limits)
         observed = query_job(kernel, job, 9, ExtendedLimits)
-        require(observed.basic.flags == limits.basic.flags and observed.job_memory == JOB_MEMORY,
-                "job memory and lifetime flags failed readback")
-        if cpu_rate is not None:
-            expected = CpuRate(0x1 | 0x4, cpu_rate)  # ENABLE | HARD_CAP
-            set_job(kernel, job, 15, expected)
-            observed_cpu = query_job(kernel, job, 15, CpuRate)
-            require((observed_cpu.flags, observed_cpu.rate) == (expected.flags, expected.rate),
-                    "job hard CPU cap failed readback")
+        require(observed.basic.flags == limits.basic.flags and observed.job_memory == memory_limit
+                and observed.basic.active_process_limit == active_limit,
+                "job memory, process count or lifetime flags failed readback")
         yield job
     finally:
         kernel.CloseHandle(job)
@@ -189,69 +198,114 @@ def read_members(kernel, job):
     return list(view.pids[:view.count])
 
 
-def cpu_fixture(kernel, directory):
+def exit_code(kernel, handle):
+    status = W.DWORD()
+    checked(kernel.GetExitCodeProcess(handle, C.byref(status)), "GetExitCodeProcess")
+    return status.value
+
+
+def worker_markers(directory, state):
+    return [(directory / f"cpu-{state}-{label}").is_file() for label in range(2)]
+
+
+def cpu_observation(kernel, job, root, directory):
+    accounting = query_job(kernel, job, 1, Accounting)
+    exits = []
+    for label in range(2):
+        path = directory / f"cpu-exit-{label}"
+        # These files contain only a locally owned subprocess exit code.
+        exits.append(int(path.read_text()) if path.is_file() else None)
+    return {"active_processes": accounting.active_processes,
+            "total_processes": accounting.total_processes,
+            "terminated_processes": accounting.terminated_processes,
+            "listed_members": len(read_members(kernel, job)),
+            "workers_spawned": worker_markers(directory, "spawned"),
+            "workers_ready": worker_markers(directory, "ready"),
+            "workers_burning": worker_markers(directory, "burning"),
+            "worker_exits": exits, "root_exit_code": exit_code(kernel, root.process)}
+
+
+def terminate_and_wait(kernel, job, pids):
+    handles = []
+    try:
+        for pid in pids:
+            handle = checked(kernel.OpenProcess(0x00100000 | 0x1000, False, pid), "OpenProcess")
+            handles.append(handle)
+            require(member(kernel, handle, job), "owned process identity changed before termination")
+        checked(kernel.TerminateJobObject(job, 17), "TerminateJobObject")
+        finish = time.monotonic() + 1.5
+        for handle in handles:
+            timeout_ms = max(0, int((finish - time.monotonic()) * 1000))
+            require(kernel.WaitForSingleObject(handle, timeout_ms) == 0,
+                    "owned descendant did not terminate")
+        wait_until(lambda: not read_members(kernel, job), finish, "terminated job was not empty")
+        return len(handles)
+    finally:
+        for handle in handles:
+            kernel.CloseHandle(handle)
+
+
+def cpu_fixture(kernel, directory, report):
     logical = os.cpu_count() or 1
     hard_cap = min(1000, max(1, 4500 // logical))
     estimated_cores = logical * hard_cap / 10000
-    with subprocess.Popen(fixture_args(directory, "heartbeat"), creationflags=0x08000000) as heartbeat:
+    report.update(stage="cold_start", hard_cap_basis_points=hard_cap, logical_processors=logical,
+                  active_process_limit=3)
+    # Separate CPU and memory experiments. Interpreter startup is not the CPU
+    # test workload, and three Python runtimes do not share the memory test cap.
+    with create_job(kernel, active_limit=3) as job, create_inside(kernel, job, directory, "parent") as root:
         try:
-            with create_job(kernel, cpu_rate=hard_cap) as job, create_inside(kernel, job, directory, "parent") as root:
+            def running_members():
+                pids = read_members(kernel, job)
+                return pids if len(pids) == 3 and all(worker_markers(directory, "ready")) else None
+
+            pids = wait_until(running_members, time.monotonic() + READY_DEADLINE,
+                              "two idle descendants did not become ready")
+            require(root.pid in pids, "root is missing from job member list")
+            report["stage"] = "heartbeat_start"
+            with subprocess.Popen(fixture_args(directory, "heartbeat"), creationflags=0x08000000) as heartbeat:
                 require(not member(kernel, int(heartbeat._handle), job), "heartbeat accidentally shared the quota")
-                started = time.monotonic()
-
-                def running_members():
-                    pids = read_members(kernel, job)
-                    markers = [(directory / f"cpu-ready-{label}").is_file() for label in range(2)]
-                    return pids if len(pids) == 3 and all(markers) else None
-
-                pids = wait_until(running_members, started + 3.0, "two descendants did not join and start")
-                require(root.pid in pids, "root is missing from job member list")
                 tick_file = directory / "heartbeat"
-                wait_until(tick_file.is_file, started + 3.0, "independent heartbeat did not start")
+                wait_until(tick_file.is_file, time.monotonic() + 2.0, "independent heartbeat did not start")
                 old_tick = tick_file.stat().st_size
-                started = time.monotonic()
+                report["stage"] = "cpu_cap"
+                set_cpu_cap(kernel, job, hard_cap)
+                report["cpu_cap_read_back"] = True
+                report["stage"] = "cpu_sample"
                 previous = query_job(kernel, job, 1, Accounting)
+                started = time.monotonic()
+                (directory / "cpu-go").touch()
                 time.sleep(3.0)
                 final = query_job(kernel, job, 1, Accounting)
                 elapsed = time.monotonic() - started
                 cpu = (final.user_time + final.kernel_time - previous.user_time - previous.kernel_time) / 10_000_000
-                require(final.active_processes == 3 and set(read_members(kernel, job)) == set(pids),
+                ticks = tick_file.stat().st_size - old_tick
+                report.update(sample_seconds=round(elapsed, 3), job_cpu_seconds=round(cpu, 3),
+                              heartbeat_ticks=ticks)
+                require(final.active_processes == 3 and set(read_members(kernel, job)) == set(pids)
+                        and all(worker_markers(directory, "burning")),
                         "fixture exited before CPU accounting sample")
                 require(0.10 < cpu <= elapsed * estimated_cores + 0.45, "observed CPU outside hard cap tolerance")
-                require(tick_file.stat().st_size - old_tick >= 10,
-                        "independent heartbeat stopped while the job was busy")
-                handles = []
-                try:
-                    for pid in pids:
-                        handle = checked(kernel.OpenProcess(0x00100000 | 0x1000, False, pid), "OpenProcess")
-                        handles.append(handle)
-                        require(member(kernel, handle, job), "owned process identity changed before termination")
-                    checked(kernel.TerminateJobObject(job, 17), "TerminateJobObject")
-                    finish = time.monotonic() + 1.5
-                    for handle in handles:
-                        timeout_ms = max(0, int((finish - time.monotonic()) * 1000))
-                        require(kernel.WaitForSingleObject(handle, timeout_ms) == 0,
-                                "owned descendant did not terminate")
-                    wait_until(lambda: not read_members(kernel, job), finish, "terminated job was not empty")
-                finally:
-                    for handle in handles:
-                        kernel.CloseHandle(handle)
+                require(ticks >= 10, "independent heartbeat stopped while the job was busy")
+                report["stage"] = "terminate_owned_job"
+                report["owned_members_terminated"] = terminate_and_wait(kernel, job, pids)
                 require(heartbeat.poll() is None, "independent heartbeat ended while closing job")
-                return {"hard_cap_basis_points": hard_cap, "logical_processors": logical,
-                        "sample_seconds": round(elapsed, 3), "job_cpu_seconds": round(cpu, 3),
-                        "owned_members_terminated": len(handles), "independent_heartbeat_progressed": True}
-        finally:
-            if heartbeat.poll() is None:
+                report.update(stage="complete", independent_heartbeat_progressed=True,
+                              remaining_members=len(read_members(kernel, job)))
                 heartbeat.terminate()
                 heartbeat.wait(timeout=1.5)
+        except Exception:
+            try:
+                report["observation_at_failure"] = cpu_observation(kernel, job, root, directory)
+            except (OSError, ValueError, RuntimeError) as error:
+                report["observation_error_type"] = type(error).__name__
+            raise
 
 
 def memory_fixture(kernel, directory):
-    with create_job(kernel) as job, create_inside(kernel, job, directory, "memory") as process:
+    with create_job(kernel, memory_limit=JOB_MEMORY) as job, create_inside(kernel, job, directory, "memory") as process:
         require(kernel.WaitForSingleObject(process.process, 4500) == 0, "memory fixture timed out")
-        status = W.DWORD()
-        checked(kernel.GetExitCodeProcess(process.process, C.byref(status)), "GetExitCodeProcess")
-        require(status.value == 0, "memory fixture returned an unexpected result")
+        require(exit_code(kernel, process.process) == 0, "memory fixture returned an unexpected result")
         report = json.loads((directory / "memory.json").read_bytes())
         require(report["small_commit_succeeded"] and report["over_limit_commit_rejected"] and report["system_error"],
                 "commit limit did not produce an explicit allocation error")
@@ -276,14 +330,19 @@ def run_fixture(mode, directory, label):
         finally:
             checked(kernel.VirtualFree(small, 0, 0x8000), "VirtualFree")
     elif mode == "heartbeat":
-        end = time.monotonic() + CPU_DEADLINE
+        end = time.monotonic() + CPU_BURN_DEADLINE + 1.0
         with (directory / "heartbeat").open("wb", buffering=0) as file:
             while time.monotonic() < end:
                 file.write(b".")
                 time.sleep(0.08)
     elif mode == "cpu":
+        require(label is not None, "CPU fixture label is missing")
         (directory / f"cpu-ready-{label}").touch()
-        end = time.monotonic() + CPU_DEADLINE
+        signal = directory / "cpu-go"
+        wait_until(signal.is_file, time.monotonic() + READY_DEADLINE + 2.5,
+                   "CPU fixture did not receive its start signal")
+        (directory / f"cpu-burning-{label}").touch()
+        end = time.monotonic() + CPU_BURN_DEADLINE
         value = 0
         while time.monotonic() < end:
             value = (value * 134775813 + 1) & 0xFFFFFFFF
@@ -292,9 +351,18 @@ def run_fixture(mode, directory, label):
         try:
             for worker in range(2):
                 workers.append(subprocess.Popen(fixture_args(directory, "cpu", worker)))
-            end = time.monotonic() + CPU_DEADLINE
-            for worker in workers:
-                worker.wait(timeout=max(0.1, end - time.monotonic()))
+                (directory / f"cpu-spawned-{worker}").touch()
+            end = time.monotonic() + READY_DEADLINE + 2.5 + CPU_BURN_DEADLINE
+            pending = dict(enumerate(workers))
+            while pending and time.monotonic() < end:
+                for label, worker in tuple(pending.items()):
+                    code = worker.poll()
+                    if code is not None:
+                        (directory / f"cpu-exit-{label}").write_text(str(code), encoding="ascii")
+                        del pending[label]
+                if pending:
+                    time.sleep(0.05)
+            require(not pending, "owned CPU worker reached its parent watchdog")
         finally:
             for worker in workers:
                 if worker.poll() is None:
@@ -315,14 +383,24 @@ def main():
         run_fixture(args.fixture, args.directory, args.label)
         return
     require(args.output is not None and not args.output.exists(), "specify a fresh --output path")
-    with tempfile.TemporaryDirectory(prefix="cds-win-job-probe-") as temporary:
-        directory = Path(temporary)
-        kernel = win32()
-        report = {"scope": "Win32 job primitives only, isolated synthetic fixtures",
-                  "memory": memory_fixture(kernel, directory), "cpu": cpu_fixture(kernel, directory)}
-    with args.output.open("x", encoding="utf-8") as output:
-        json.dump(report, output, indent=2)
-        output.write("\n")
+    report = {"scope": "Win32 job primitives only, isolated synthetic fixtures", "status": "failed"}
+    stage = "memory"
+    try:
+        with tempfile.TemporaryDirectory(prefix="cds-win-job-probe-") as temporary:
+            directory = Path(temporary)
+            kernel = win32()
+            report["memory"] = memory_fixture(kernel, directory)
+            stage = "cpu"
+            cpu_fixture(kernel, directory, report.setdefault("cpu", {}))
+        report["status"] = "passed"
+    except Exception as error:
+        report["error"] = {"stage": stage, "type": type(error).__name__,
+                           "system_error": getattr(error, "errno", None)}
+        raise
+    finally:
+        with args.output.open("x", encoding="utf-8") as output:
+            json.dump(report, output, indent=2)
+            output.write("\n")
 
 
 if __name__ == "__main__":

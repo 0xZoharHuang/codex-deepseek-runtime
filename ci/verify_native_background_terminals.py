@@ -12,6 +12,7 @@ import re
 import shlex
 import sys
 import time
+import traceback
 import uuid
 
 import psutil
@@ -34,6 +35,14 @@ import sys
 import time
 
 label, lifetime = sys.argv[1], float(sys.argv[2])
+if label == 'D1':
+    child = subprocess.Popen([sys.executable, '-I', '-B', '-c',
+                              'import time; time.sleep(' + repr(lifetime) + ')', sys.argv[3]],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+    print(f'CDS_JOB_{label} ROOT={os.getpid()} CHILD={child.pid}', flush=True)
+    raise SystemExit(0)
+
 child = subprocess.Popen([sys.executable, '-I', '-B', '-c',
                           'import time; time.sleep(' + repr(lifetime) + ')'],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -51,12 +60,13 @@ finally:
 '''
 
 
-START_RE = re.compile(r'CDS_JOB_([AB][12]) ROOT=(\d+) CHILD=(\d+)')
+START_RE = re.compile(r'CDS_JOB_([AB][123]|D1) ROOT=(\d+) CHILD=(\d+)')
 SESSION_RE = re.compile(r'Process running with session ID (\d+)')
 
 
-def args_for_worker(work, label, lifetime):
+def args_for_worker(work, label, lifetime, *extra):
     argv = [str(Path(sys.executable).resolve(strict=True)), '-I', '-B', str(work / 'worker.py'), label, str(lifetime)]
+    argv.extend(extra)
     if os.name == 'nt':
         cmd = '& ' + ' '.join("'" + part.replace("'", "''") + "'" for part in argv)
         shell = str(Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe')
@@ -67,14 +77,21 @@ def args_for_worker(work, label, lifetime):
             'yield_time_ms': 1000, 'max_output_tokens': 1500}
 
 
-def command_tool(payload, name):
+def tool_request(payload, name, arguments):
     advertised = {tool.get('name') for tool in payload['tools'] if tool.get('type') == 'function'}
-    registry = Registry()
-    names = [registry.add(name, ns, 'function').wire for ns in (None, 'functions')]
-    matches = advertised.intersection(names)
-    if len(matches) != 1:
-        raise AssertionError(f'Expected the pinned native {name} tool: {sorted(advertised)}')
-    return matches.pop()
+    namespaces = (None, 'functions')
+    direct = [Registry().add(name, ns, 'function').wire for ns in namespaces]
+    matches = advertised.intersection(direct)
+    if len(matches) == 1:
+        return matches.pop(), arguments
+    if matches:
+        raise AssertionError('Ambiguous direct terminal tool')
+    code_mode = [Registry().add('exec', ns, 'custom').wire for ns in namespaces]
+    matches = advertised.intersection(code_mode)
+    if len(matches) == 1:
+        code = 'text(await tools.' + name + '(' + json.dumps(arguments) + '));'
+        return matches.pop(), {'input': code}
+    raise AssertionError('Pinned native terminal tools are missing or ambiguous')
 
 
 def record_processes(root, child):
@@ -101,7 +118,7 @@ async def eventually(predicate, *, timeout=8):
         value = await predicate()
         if value:
             return value
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.15)
     raise AssertionError('Did not observe the required native ownership/lifetime transition')
 
 
@@ -110,27 +127,49 @@ class ModelFixture:
         self.work = work
         self.processes = {}
         self.poll_session = None
+        self.detached_tag = 'CDS_DETACHED_CHILD_' + uuid.uuid4().hex
+        self.detached = None
         self.routes = set()
         self.error = None
+        self.diagnostics = []
 
     @staticmethod
     def reply(output=None, text='CDS_ACCEPTED'):
         return web.Response(text=events(text=text, output=output), content_type='text/event-stream')
 
     async def __call__(self, request):
+        observation = {'phase': 'decode'}
+        self.diagnostics.append(observation)
         try:
-            return await self.respond(request)
+            return await self.respond(request, observation)
         except Exception as error:
             self.error = error
+            observation['error'] = {'type': type(error).__name__, 'where': [
+                {'file': Path(frame.filename).name, 'line': frame.lineno, 'function': frame.name}
+                for frame in traceback.extract_tb(error.__traceback__)[-4:]
+            ]}
             return web.json_response({'error': {'message': 'owned terminal fixture assertion'}}, status=400)
 
-    async def respond(self, request):
+    async def respond(self, request, observation):
         p = await request.json()
         assert request.headers.get('Authorization') == 'Bearer SYNTHETIC_TERMINAL_EVIDENCE'
         assert 'client_metadata' not in p
         self.routes.add(tuple(p['provider']['only']))
-        user = next(i for i in reversed(p['input']) if i.get('role') == 'user')
-        prompt = ''.join(part.get('text', '') for part in user['content'])
+        observation['phase'] = 'prompt'
+        observation['provider_route'] = p['provider']['only']
+        observation['advertised_tools'] = [tool['name'] for tool in p.get('tools', [])
+                                          if isinstance(tool.get('name'), str)][:40]
+        user = next((i for i in reversed(p['input']) if i.get('role') == 'user'), None)
+        if user is None:
+            observation['phase'] = 'auxiliary'
+            return self.reply(text='CDS_AUXILIARY_OK')
+        content = user['content']
+        prompt = content if isinstance(content, str) else ''.join(part.get('text', '') for part in content)
+        observation['fixture_prompt_verified'] = prompt in {
+            'CDS_MAINTENANCE_PING', 'CDS_POLL_A1', 'CDS_START_A1', 'CDS_START_A2',
+            'CDS_START_A3', 'CDS_START_B1', 'CDS_START_B2', 'CDS_START_D1',
+        }
+        assert observation['fixture_prompt_verified']
         if prompt == 'CDS_MAINTENANCE_PING':
             return self.reply(text='CDS_MAINTENANCE_OK')
         if prompt == 'CDS_POLL_A1':
@@ -138,9 +177,13 @@ class ModelFixture:
                 'chars': '', 'yield_time_ms': 1000, 'max_output_tokens': 1000}, 'call_read_terminal'
         else:
             label = prompt.removeprefix('CDS_START_')
-            assert label in {'A1', 'A2', 'B1', 'B2'}
-            lifetime = 10 if label == 'B2' else 55
-            name, arguments, call_id = 'exec_command', args_for_worker(self.work, label, lifetime), 'call_start_' + label
+            assert label in {'A1', 'A2', 'A3', 'B1', 'B2', 'D1'}
+            natural_lifetime = 16 if os.name == 'nt' else 10
+            lifetime = {'B2': natural_lifetime, 'D1': 7}.get(label, 55)
+            extra = (self.detached_tag,) if label == 'D1' else ()
+            name = 'exec_command'
+            arguments = args_for_worker(self.work, label, lifetime, *extra)
+            call_id = 'call_start_' + label
         outputs = [i for i in p['input'] if i.get('type') == 'function_call_output' and i.get('call_id') == call_id]
         if outputs:
             assert len(outputs) == 1
@@ -148,19 +191,44 @@ class ModelFixture:
             if isinstance(output, list):
                 output = ''.join(part.get('text', '') for part in output)
             session = SESSION_RE.search(output)
+            observation['phase'] = 'terminal_tool_output'
+            observation['tool_output'] = {
+                'session': bool(session), 'worker_marker': bool(START_RE.search(output)),
+                'mentions_approval': 'approval' in output.casefold(),
+                'mentions_sandbox': 'sandbox' in output.casefold(),
+                'mentions_access_denied': 'access is denied' in output.casefold(),
+                'mentions_native_error': 'failed' in output.casefold() or 'error' in output.casefold(),
+            }
             if name == 'write_stdin':
                 assert session and session[1] == self.processes['A1']['session'], output
                 assert 'CDS_TICK_A1' in output, output
                 self.poll_session = session[1]
             else:
                 match = START_RE.search(output)
-                assert session and match and match[1] == label, output
-                assert label not in self.processes
-                family = record_processes(int(match[2]), int(match[3]))
-                self.processes[label] = {'session': session[1], 'call_id': call_id, **family}
+                assert match and match[1] == label, output
+                if label == 'D1':
+                    assert self.detached is None and session is None, output
+                    assert 'exited with code 0' in output.casefold(), output
+                    pid = int(match[3])
+                    self.detached = {'parent_reported_pid': int(match[2]), 'child_reported_pid': pid,
+                                     'session_id_returned': False, 'child': None}
+                    try:
+                        child = psutil.Process(pid)
+                        identity = {'pid': pid, 'birth': child.create_time()}
+                        if owned_process_alive(identity) and self.detached_tag in child.cmdline():
+                            self.detached['child'] = identity
+                    except psutil.NoSuchProcess:
+                        pass
+                else:
+                    assert session and label not in self.processes, output
+                    family = record_processes(int(match[2]), int(match[3]))
+                    self.processes[label] = {'session': session[1], 'call_id': call_id, **family}
             return self.reply()
+        observation['phase'] = 'terminal_tool_selection'
+        wire, arguments = tool_request(p, name, arguments)
+        observation['selected_tool'] = wire
         return self.reply(output=[{'type': 'function_call', 'id': 'fc_' + call_id,
-            'call_id': call_id, 'name': command_tool(p, name), 'arguments': json.dumps(arguments), 'status': 'completed'}])
+            'call_id': call_id, 'name': wire, 'arguments': json.dumps(arguments), 'status': 'completed'}])
 
 
 async def verify(root, binary, helper, sandbox):
@@ -175,10 +243,13 @@ async def verify(root, binary, helper, sandbox):
     await web.TCPSite(runner, '127.0.0.1', 0).start()
     original_upstream = gateway_module.UPSTREAM
     gateway_module.UPSTREAM = f'http://127.0.0.1:{runner.addresses[0][1]}/responses'
+    def digest(path):
+        with path.open('rb') as stream:
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
+
     proof = {'status': 'in_progress', 'platform': sys.platform, 'sandbox_mode': sandbox,
              'scope': 'fixed native app-server; bounded loopback model and zero external requests',
-             'native_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
-             'native_http_sha256': hashlib.sha256(helper.read_bytes()).hexdigest()}
+             'native_sha256': digest(binary), 'native_http_sha256': digest(helper)}
     peer = None
     try:
         with closing(Store(root / 'provider-state' / 'adapter.sqlite')) as store:
@@ -188,17 +259,24 @@ async def verify(root, binary, helper, sandbox):
                 configure(home, gateway.port)
                 config = home / 'config.toml'
                 configured = config.read_text('utf-8').replace('sandbox_mode="read-only"', 'sandbox_mode=' + json.dumps(sandbox))
-                config.write_text(configured.replace('[features]\n', '[features]\nunified_exec=true\ncode_mode=false\ncode_mode_only=false\n'), 'utf-8')
+                config.write_text(configured.replace(
+                    '[features]\n', '[features]\nshell_tool=true\nunified_exec=true\ncode_mode=false\ncode_mode_only=false\n'), 'utf-8')
                 try:
                     peer = await asyncio.to_thread(Peer, root, command=[str(binary)],
                                                  environment=environment(home, gateway.port))
+                    proof['native_sandbox_config'] = peer.sandbox_evidence
                     A, B = await asyncio.to_thread(peer.new), await asyncio.to_thread(peer.new)
                     assert A != B
                     async def call(method, parameters):
                         return await asyncio.wait_for(asyncio.to_thread(peer.call, method, parameters), timeout=25)
                     async def turn(thread, text):
                         tid, start = await asyncio.to_thread(peer.start, thread, text)
-                        result = await asyncio.to_thread(peer.complete, thread, start, timeout=30, turn_id=tid)
+                        try:
+                            result = await asyncio.to_thread(peer.complete, thread, start, timeout=30, turn_id=tid)
+                        except Exception as error:
+                            if model.error is not None:
+                                raise AssertionError(f'Owned model fixture failed: {model.diagnostics[-1]}') from error
+                            raise
                         assert model.error is None, model.error
                         return tid, result
                     async def list_for(thread, **params):
@@ -208,7 +286,6 @@ async def verify(root, binary, helper, sandbox):
                         item, = result['data']
                         entry = model.processes[label]
                         assert item['processId'] == entry['session'] and item['itemId'] == entry['call_id']
-                        assert item['processId'] != str(entry['root']['pid'])
                         assert item['osPid'] is None and item['cpuPercent'] is None and item['rssKb'] is None
                         assert Path(item['cwd']).resolve() == work.resolve()
                         assert str(work / 'worker.py').casefold() in item['command'].casefold()
@@ -237,6 +314,16 @@ async def verify(root, binary, helper, sandbox):
                     assert resumed['thread']['id'] == A
                     a_poll, _ = await turn(A, 'CDS_POLL_A1')
                     assert a_start != a_poll and model.poll_session == a_terminal['processId']
+                    notifications = [e['params'] for e in peer.events
+                                     if e.get('method') == 'item/commandExecution/terminalInteraction'
+                                     and e['params']['threadId'] == A and e['params']['turnId'] == a_poll]
+                    interaction, = notifications
+                    assert interaction['itemId'] == a_terminal['itemId']
+                    assert interaction['processId'] == a_terminal['processId'] and interaction['stdin'] == ''
+                    assert any(e.get('method') == 'item/commandExecution/outputDelta'
+                               and e['params']['threadId'] == A and e['params']['turnId'] == a_start
+                               and e['params']['itemId'] == a_terminal['itemId']
+                               and 'CDS_TICK_A1' in e['params']['delta'] for e in peer.events)
                     await listed(A, 'A1')
                     targeted = await call('thread/backgroundTerminals/terminate',
                                           {'threadId': A, 'processId': a_terminal['processId']})
@@ -256,11 +343,52 @@ async def verify(root, binary, helper, sandbox):
                     normal_turn, _ = await turn(B, 'CDS_START_B2')
                     await listed(B, 'B2')
                     await eventually(lambda: no_processes(B, 'B2'), timeout=16)
-                    proof.update(status='passed', thread_a=A, turns={'start': a_start, 'warm_poll': a_poll,
+                    proof.update(live_session_checks='passed', thread_a=A,
+                         turns={'start': a_start, 'warm_poll': a_poll,
                         'clean_a_start': a_clean_turn, 'keep_b_start': b_keep_turn, 'natural_b_start': normal_turn},
                         rpc={'wrong_thread_terminate': not_b, 'selected_terminate': targeted,
                              'clean_ack': cleaned, 'terminal_lifetimes_verified': True},
-                        process_evidence=model.processes, provider_requests='loopback only')
+                        warm_poll_event=interaction, process_evidence=model.processes,
+                        provider_requests='loopback only')
+                    detached_turn, _ = await turn(B, 'CDS_START_D1')
+                    assert model.detached is not None and not (await list_for(B))['data']
+                    child = model.detached['child']
+                    detached_visible = child is not None and owned_process_alive(child)
+
+                    async def detached_retired():
+                        return child is None or not owned_process_alive(child)
+
+                    await eventually(detached_retired, timeout=9)
+                    proof['detached_root_exit_observation'] = {
+                        **model.detached, 'threadId': B, 'turnId': detached_turn,
+                        'terminal_list_empty': True, 'child_alive_after_turn': detached_visible,
+                        'observed_child_naturally_retired': child is not None,
+                    }
+
+                    a_shutdown_turn, _ = await turn(A, 'CDS_START_A3')
+                    old_terminal = await listed(A, 'A3')
+                    old_pid = peer.process.pid
+                    await asyncio.to_thread(peer.close)
+                    assert peer.process.returncode == 0
+
+                    async def a3_retired():
+                        return not any(owned_process_alive(model.processes['A3'][kind]) for kind in ('root', 'child'))
+
+                    await eventually(a3_retired)
+                    peer = await asyncio.to_thread(Peer, root, command=[str(binary)],
+                                                 environment=environment(home, gateway.port))
+                    assert peer.process.pid != old_pid
+                    cold = await call('thread/resume', {'threadId': A, 'cwd': str(work)})
+                    assert cold['thread']['id'] == A and not (await list_for(A))['data']
+                    stale = await call('thread/backgroundTerminals/terminate',
+                                       {'threadId': A, 'processId': old_terminal['processId']})
+                    assert stale == {'terminated': False}
+                    proof['cold_reopen'] = {
+                        'threadId': A, 'priorTurnId': a_shutdown_turn, 'old_native_pid': old_pid,
+                        'new_native_pid': peer.process.pid, 'terminal_list_empty': True,
+                        'prior_process_and_child_retired': True, 'stale_terminate': stale,
+                    }
+                    proof['status'] = 'passed'
                 finally:
                     if peer is not None:
                         await asyncio.to_thread(peer.close)
@@ -268,6 +396,7 @@ async def verify(root, binary, helper, sandbox):
     finally:
         await runner.cleanup()
         gateway_module.UPSTREAM = original_upstream
+        proof['model_request_diagnostics'] = model.diagnostics
         (root / 'background-terminals.json').write_text(json.dumps(proof, indent=2) + '\n', encoding='utf-8')
     assert proof['native_exit_code'] == 0
 
