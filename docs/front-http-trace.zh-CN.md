@@ -8,6 +8,6 @@
 
 验证前端请求覆盖时，必须先在同一运行实例和观测窗口发出已知 `GET /v1/responses` + `Upgrade: websocket` 正控，确认收到 405，并在 front 记录中看到 GET/405/true；再匹配实际完成的 POST/SSE、主请求及辅助请求。需要保留窗口起止、原始文件清单和请求/回执对应情况。只有文件为空，不能据此声称没有 WebSocket 请求。收尾前尚未完成的请求、未解析成 HTTP 的 TCP 连接以及套接字帧不属于此完成请求日志的计数范围。
 
-Front 记录写失败时，网关发出不含异常正文、路径或请求数据的 `Front HTTP trace incomplete (<异常类型>); request outcome unchanged` 警告，不更改原本 HTTP/SSE 响应。出现该警告、缺失正控或有未核对的请求时，观测窗口必须标为不完整，不能把漏记当作 0。原有 Responses 请求 trace 的错误处理没有改变。
+Front 记录写失败时，网关发出不含异常正文、路径或请求数据的 `Front HTTP trace incomplete (<异常类型>); request outcome unchanged` 警告，不更改原本 HTTP/SSE 响应。出现该警告、缺失正控或有未核对的请求时，观测窗口必须标为不完整，不能把漏记当作 0。v0.7.17 起，Responses trace 的设置读取、目录准备与诊断档写入失败也只产生脱敏警告。正常结果、上游错误与取消状态继续由各自原有路径处理。若请求或原生中继资料侧档缺失，同回执的 peer trace 不用于判定验收通过。显式启用或停用 trace 仍须成功写入配置才生效。
 
 实现一直让 aiohttp 保留计时，以支持运行中启用 trace 的既有 keepalive 连接；trace 关闭时不写 front 文件，仍仅在原 `aiohttp.access` INFO 级别本来启用时使用其既有输出。前端统计的适用范围独立于原生模型能力、上游 HTTP 传输和运行时 WebSocket 能力设置。

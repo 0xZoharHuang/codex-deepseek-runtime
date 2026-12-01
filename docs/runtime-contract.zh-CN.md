@@ -37,7 +37,7 @@ Peer 验收须绑定转换发生处的源消息 ID、准备请求中的实际位
 
 官方 stock 0.167.0 已在同一隔离 Windows 中做机制对照。它可执行直接工具与 Code Mode，但已复现字节 413 无同 turn 压缩恢复、插件 Git 辅助进程退场不完整。直接换成 stock 版本会丢掉这些已验证的修复。现有 fork 的其他改动仍需逐项说明其必要性，不能由这两个对照结果一并担保。
 
-DeepSeek 官方 Responses 文档写明其直接服务把 developer 当作 user；OpenRouter 的转换路径需要单独实测。两个路由的有限角色冲突对照中，保留原生 developer 与旧 system 映射均返回预期结果；它没有发现新映射退化，也不能证明任意提示下的优先级等价。严格结构化输出、未完成 assistant 历史与辅助请求仍须分别验证。[DeepSeek Responses 契约](https://api-docs.deepseek.com/api/create-response/)
+DeepSeek 官方文档区分直连 Responses 的两种角色映射：`deepseek-flash` 将 developer 按 system 处理，`deepseek-v4-pro` 按 user 处理。CDS 经 OpenRouter 的路径以独立实测为准。两个路由的有限角色冲突对照中，保留原生 developer 与旧 system 映射均返回预期结果；它没有发现新映射退化，也不能证明任意提示下的优先级等价。严格结构化输出、未完成 assistant 历史与辅助请求仍须分别验证。[DeepSeek Responses 契约](https://api-docs.deepseek.com/api/create-response/)
 
 OpenRouter 以预算拒绝请求时，只能证明计费准入失败。它不证明请求格式兼容或模型能力失败，也不能计作真实模型验收通过。验收不得为通过而自动换 key、模型或 provider。
 

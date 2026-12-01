@@ -202,6 +202,35 @@ def private_write(path, data):
         if temporary is not None and temporary.exists():temporary.unlink()
 
 
+def open_response_trace(trace_source):
+    try:
+        from .policy import isolated_path
+        root = trace_source() if trace_source else os.environ.get("CODEX_DEEPSEEK_TRACE_DIR")
+        if root:
+            trace = isolated_path(Path(root))
+            private_directory(trace)
+            return trace
+    except Exception as error:
+        logging.getLogger(__name__).warning("Response trace unavailable (%s); request outcome unchanged",
+                                            type(error).__name__)
+    return None
+
+
+def write_response_trace(trace, receipt, artifact, value, *, ensure_ascii=False):
+    """Write one optional diagnostic without changing the provider or receipt outcome."""
+    if trace is None:
+        return False
+    try:
+        data = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=ensure_ascii, indent=2)
+        private_write(trace / (receipt + "-" + artifact), data)
+    except Exception as error:
+        # The exception text may contain paths, input data or credentials.
+        logging.getLogger(__name__).warning("Response trace incomplete for %s (%s); request outcome unchanged",
+                                            artifact, type(error).__name__)
+        return False
+    return True
+
+
 def front_access_logger(trace_source):
     """Use aiohttp's own completed-request hook, including router rejections."""
     class FrontAccessLogger(AccessLogger):
@@ -731,21 +760,16 @@ class Gateway:
                 self.images.record(receipt,consumption_status='provider_terminal',provider_terminal=terminal,provider_response_id=response_id,response_id=response_id)
                 await prepared_images.mark_upstream_settled(response_id,terminal)
         try:
-            from .policy import isolated_path
-            trace_root = self.trace_source() if self.trace_source else os.environ.get("CODEX_DEEPSEEK_TRACE_DIR")
-            trace = isolated_path(Path(trace_root)) if trace_root else None
             if credential_error is not None:
                 raise credential_error
             if request_key is None:
                 captured_key = self._read_credential()
-            if trace:
-                private_directory(trace)
-                private_write(trace / (receipt + "-request.json"),json.dumps(payload, ensure_ascii=False, indent=2))
+            trace = open_response_trace(self.trace_source)
+            if write_response_trace(trace, receipt, "request.json", payload):
                 client_metadata = body.get("client_metadata")
-                if isinstance(client_metadata, dict):
-                    private_write(trace / (receipt + "-native-client-metadata.json"),
-                                  json.dumps(client_metadata, ensure_ascii=True, indent=2))
-                write_native_peer_trace_evidence(trace, receipt, body, payload, registry, native_request)
+                if not isinstance(client_metadata, dict) or write_response_trace(
+                        trace, receipt, "native-client-metadata.json", client_metadata, ensure_ascii=True):
+                    write_native_peer_trace_evidence(trace, receipt, body, payload, registry, native_request)
             if self.images is not None:
                 await self.client.require_raw()
                 transport=self.images.transport(transport_policy)
@@ -769,7 +793,8 @@ class Gateway:
                         self.images.record(receipt, generation_header_candidate={
                             'id': candidate, 'provenance': 'http_response_header:X-Generation-Id'})
                 transport_headers=response_headers(upstream.headers, captured_key)
-                if trace:private_write(trace/(receipt+'-network.json'),json.dumps({'policy':transport_policy,'native_http':True}))
+                write_response_trace(trace, receipt, "network.json",
+                                     {"policy": transport_policy, "native_http": True})
                 if status >= 300:
                     # An HTTP error response does not settle consumption of referenced files.
                     raw = await upstream.read()
@@ -787,8 +812,7 @@ class Gateway:
                         safe_raw = safe_error_body(raw, upstream.content_type, captured_key, status, diagnostic_value)
                     except Exception:
                         safe_raw = error_body_fallback(status, diagnostic_value)
-                    if trace:
-                        private_write(trace / (receipt + "-error.json"), safe_raw)
+                    write_response_trace(trace, receipt, "error.json", safe_raw)
                     self.store.finish(receipt, "upstream_error", status, detail=diagnostic)
                     if (monitor_primary and status in thread_routes.PROVIDER_FAILURE_STATUSES
                             and diagnostic_value.get("body_status") == "json"
@@ -910,12 +934,11 @@ class Gateway:
             # terminal and its history fingerprints remain authoritative; neither
             # that result nor this disconnect proves native delivery/tool effects.
             self.store.finish(receipt, "cancelled", status, events, str(exc))
-            if trace:
-                private_write(trace / (receipt + "-delivery.json"), json.dumps({
-                    "connection_status": "disconnected", "delivery_status": "unknown",
-                    "operation": exc.operation, "error_type": exc.error_type,
-                    "upstream_terminal": events.status if events.terminal else None,
-                }))
+            write_response_trace(trace, receipt, "delivery.json", {
+                "connection_status": "disconnected", "delivery_status": "unknown",
+                "operation": exc.operation, "error_type": exc.error_type,
+                "upstream_terminal": events.status if events.terminal else None,
+            })
             return response
         except asyncio.CancelledError:
             if self.images is not None and prepared_images is not None:self.images.record(receipt,status='delivery_cancelled')

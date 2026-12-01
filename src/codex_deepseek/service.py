@@ -172,7 +172,7 @@ def ensure(home,catalog,native_binary=None,owner=None):
         # A daemon keeps operating after its launcher exits. An unrelated
         # maintenance command must not silently disable that profile's tracing.
         # An explicitly empty variable turns tracing off; unset preserves it.
-        if trace is not None or not (state/'trace.json').exists():
+        if trace is not None:
             atomic_json(state/'trace.json',{'directory':str(isolated_path(Path(trace))) if trace else None})
         old=read_descriptor(home)
         if not old and lease_held(state):
@@ -255,7 +255,11 @@ async def worker(home,catalog,fd):
             await asyncio.sleep(.25)
     watcher=asyncio.create_task(watch_owner())
     try:
-        def trace_source():return json.loads((Path(home)/'provider-state/trace.json').read_text(encoding='utf-8')).get('directory')
+        def trace_source():
+            try:
+                return json.loads((Path(home)/'provider-state/trace.json').read_text(encoding='utf-8')).get('directory')
+            except FileNotFoundError:
+                return None
         async with Gateway(credential,value['token'],store,json.loads(Path(catalog).read_text(encoding='utf-8')),listen_socket=sock,trace_source=trace_source,native_http_binary=executable(Path(value['native_binary']).parent,'codex-http-transport') if value.get('native_binary') else None,external_port=value['port'] if WINDOWS else None,ordinary_default_provider=provider_snapshot['ordinary_default_provider'],peer_hosted_provider=provider_snapshot.get('peer_hosted_provider'),ordinary_fallback_provider=provider_snapshot.get('ordinary_fallback_provider'),provider_config_sha256=value['provider_config_sha256']) as gateway:
             if WINDOWS:
                 from .windows_sockets import Receiver

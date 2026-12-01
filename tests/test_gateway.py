@@ -92,32 +92,6 @@ async def test_native_disconnect_closes_inflight_upstream(fake_upstream, tmp_pat
         store.close()
 
 
-async def test_failed_trace_storage_records_terminal_failure_without_upstream(fake_upstream,tmp_path,monkeypatch):
-    trace=tmp_path/'not-a-directory';trace.write_text('preserve')
-    monkeypatch.setenv('CODEX_DEEPSEEK_TRACE_DIR',str(trace))
-    store=Store(tmp_path/'state.sqlite')
-    try:
-        async with Gateway('SECRET','LOCAL',store,{}) as gateway,aiohttp.ClientSession() as client:
-            async with client.post(f'http://127.0.0.1:{gateway.port}/v1/responses',json={'model':MODEL},headers={'Authorization':'Bearer LOCAL'}) as response:
-                assert response.status==502
-        assert store.db.execute('SELECT status FROM receipts').fetchone()[0]=='adapter_error'
-        assert trace.read_text()=='preserve'
-    finally:
-        store.close()
-
-
-async def test_damaged_trace_configuration_fails_before_upstream_with_terminal_receipt(fake_upstream,tmp_path):
-    import json
-    def broken():raise json.JSONDecodeError('damaged private trace configuration','[',1)
-    store=Store(tmp_path/'state.sqlite')
-    try:
-        async with Gateway('SECRET','LOCAL',store,{},trace_source=broken) as gateway,aiohttp.ClientSession() as client:
-            async with client.post(f'http://127.0.0.1:{gateway.port}/v1/responses',json={'model':MODEL},headers={'Authorization':'Bearer LOCAL'}) as response:
-                assert response.status==502 and 'SECRET' not in await response.text()
-        assert store.db.execute('SELECT status FROM receipts').fetchall()==[('adapter_error',)]
-    finally:store.close()
-
-
 @pytest.mark.parametrize('stream',[False,True])
 @pytest.mark.parametrize('fault',['earlier-final','final-with-tool','nonfinite','tool-before-terminal'])
 async def test_structured_faults_never_publish_native_message_completion(fake_upstream,tmp_path,stream,fault):

@@ -57,12 +57,15 @@ def test_profile_service_reuses_identity_and_recovers_worker_without_port_change
     monkeypatch.setenv('CODEX_DEEPSEEK_SERVICE_IDLE_SECONDS','15')
     home=tmp_path/'private-home';private_runtime_home(home)
     catalog=Path(__file__).resolve().parents[1]/'catalog.json'
-    monkeypatch.setenv('CODEX_DEEPSEEK_TRACE_DIR',str(tmp_path/'traces'))
+    monkeypatch.delenv('CODEX_DEEPSEEK_TRACE_DIR',raising=False)
     value=ensure(home,catalog)
-    monkeypatch.delenv('CODEX_DEEPSEEK_TRACE_DIR')
     try:
         assert healthy(value) and not native_active(home)
         assert_private(home/'provider-state/gateway.json')
+        assert not (home/'provider-state/trace.json').exists()
+        monkeypatch.setenv('CODEX_DEEPSEEK_TRACE_DIR',str(tmp_path/'traces'))
+        assert ensure(home,catalog)['pid']==value['pid']
+        monkeypatch.delenv('CODEX_DEEPSEEK_TRACE_DIR')
         again=ensure(home,catalog)
         assert again['pid']==value['pid'] and again['port']==value['port'] and again['token']==value['token']
         assert json.loads((home/'provider-state/trace.json').read_text())['directory']==str(tmp_path/'traces')
