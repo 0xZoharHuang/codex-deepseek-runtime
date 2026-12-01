@@ -25,6 +25,7 @@ from codex_deepseek import gateway as gateway_module
 from codex_deepseek.gateway import Gateway
 from codex_deepseek.protocol import Registry
 from codex_deepseek.state import Store
+import qa_workspace
 from test_native_payload_retry import TOKEN, configure, environment, events
 from verify_live import Peer
 
@@ -66,7 +67,8 @@ SESSION_RE = re.compile(r'Process running with session ID (\d+)')
 
 
 def args_for_worker(work, label, lifetime, *extra):
-    argv = [str(Path(sys.executable).resolve(strict=True)), '-I', '-B', str(work / 'worker.py'), label, str(lifetime)]
+    python = getattr(sys, '_base_executable', sys.executable) if os.name == 'nt' else sys.executable
+    argv = [str(Path(python).resolve(strict=True)), '-I', '-B', str(work / 'worker.py'), label, str(lifetime)]
     argv.extend(extra)
     if os.name == 'nt':
         # Use the fixed ordinary Windows shell. CALL keeps a quoted executable
@@ -120,7 +122,8 @@ def owned_process_alive(identity):
 def scrubbed_fixture_output(output, work):
     """Bound diagnostics from our synthetic tool output and remove owned paths."""
     output = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', output)
-    values = [Path(sys.executable).parent.parent, work.parent, Path(os.devnull).parent,
+    values = [Path(sys.executable).parent.parent, Path(getattr(sys, '_base_executable', sys.executable)).parent,
+              work.parent, Path(os.devnull).parent,
               Path.home(), Path(os.environ.get('SystemRoot', '/missing-system-root'))]
     for path in sorted(map(str, values), key=len, reverse=True):
         if len(path) < 4:
@@ -257,6 +260,7 @@ async def verify(root, binary, helper, sandbox):
     work = root / 'work'
     work.mkdir()
     (work / 'worker.py').write_text(WORKER, encoding='utf-8')
+    work = qa_workspace.prepare_workspace(root)
     model = ModelFixture(work)
     upstream = web.Application()
     upstream.router.add_post('/responses', model)
@@ -451,7 +455,33 @@ def main():
     suffix = '.exe' if os.name == 'nt' else ''
     helper = (binary.parent / ('codex-http-transport' + suffix)).resolve(strict=True)
     os.environ['CODEX_DEEPSEEK_TEST_CLI_BINARY'] = str(binary)
-    asyncio.run(verify(root, binary, helper, options.sandbox))
+    if os.name != 'nt':
+        asyncio.run(verify(root, binary, helper, options.sandbox))
+        return
+
+    # In Python 3.13 Windows mode 0700 restricts the fixture root to the
+    # current user and administrators. An inherited workspace outside that root
+    # lets the native restricted token read cwd, while home/evidence stay private.
+    if os.environ.get(qa_workspace.ENV):
+        raise ValueError('The terminal fixture requires its own disposable Windows workspace')
+    run_id = uuid.uuid4().hex
+    shared = Path(os.environ['PUBLIC']).resolve(strict=True) / ('CDSTerminalFixture-' + run_id)
+    shared.mkdir(exist_ok=False)
+    os.environ[qa_workspace.ENV] = json.dumps({'run_id': run_id, 'workspace_root': str(shared),
+                                               'case_roots': [str(root)]})
+    try:
+        asyncio.run(verify(root, binary, helper, options.sandbox))
+    finally:
+        record = root / qa_workspace.RECORD
+        receipt = root / 'background-terminals.json'
+        if record.is_file() and json.loads(record.read_bytes()).get('state') == 'ready':
+            qa_workspace.cleanup_workspace(root)
+        shared.rmdir()
+        os.environ.pop(qa_workspace.ENV, None)
+        if receipt.is_file():
+            proof = json.loads(receipt.read_bytes())
+            proof['separate_windows_workspace_retired'] = not shared.exists()
+            receipt.write_text(json.dumps(proof, indent=2) + '\n', encoding='utf-8')
 
 
 if __name__ == '__main__':
