@@ -9,6 +9,7 @@ import pytest
 
 from codex_deepseek.gateway import Gateway
 from codex_deepseek.opaque_replay import IDENTITY_RECORD
+from codex_deepseek.platforms import private_runtime_home
 from codex_deepseek.protocol import MODEL, PROVIDER, STRUCTURED_PROVIDER, ProtocolError
 from codex_deepseek.state import Store
 from test_gateway import fake_upstream
@@ -210,6 +211,7 @@ async def test_actual_native_uuid_cold_resumes_after_transport_rotation(captures
     binary()
     home, work = tmp_path / "home", tmp_path / "work"
     work.mkdir()
+    private_runtime_home(home)
     ledger = home / "provider-state" / "adapter.sqlite"
     threads = []
     process_ids = []
