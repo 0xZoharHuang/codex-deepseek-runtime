@@ -1,0 +1,51 @@
+name: Windows exec-server identity audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/opaque-replay-rotation]
+    paths:
+      - .github/workflows/windows-exec-server-identity.yml
+      - ci/verify_windows_exec_server_identity.py
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      PIP_NO_CACHE_DIR: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13.3'
+          architecture: x64
+      - name: Install verified Windows native package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted Windows required' }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/cds-exec-server-identity" | Out-Null
+          python -I -B install.py --root "$env:RUNNER_TEMP/cds-exec-audit-install" --no-activate
+      - name: Verify native exec-server under a distinct ordinary Windows account
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $releases = @(Get-ChildItem "$env:RUNNER_TEMP/cds-exec-audit-install/releases" -Directory)
+          if ($releases.Count -ne 1) { throw 'Expected one immutable release' }
+          $release = $releases[0].FullName
+          $manifest = Get-Content "$release/installation.json" -Raw | ConvertFrom-Json
+          $native = Join-Path $manifest.native_package 'bin/codex.exe'
+          & "$release/venv/Scripts/python.exe" -I -B ci/verify_windows_exec_server_identity.py --native "$native" --output "$env:RUNNER_TEMP/cds-exec-server-identity/windows-exec-server-identity.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows-exec-server-identity-${{ github.sha }}
+          path: ${{ runner.temp }}/cds-exec-server-identity/
+          if-no-files-found: warn
+          retention-days: 14
