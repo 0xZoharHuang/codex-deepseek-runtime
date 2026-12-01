@@ -1,0 +1,84 @@
+name: Windows terminal boundary audit
+on:
+  push:
+    branches: [codex/windows-terminal-boundary-audit]
+permissions:
+  contents: read
+jobs:
+  native-terminal:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    env:
+      PIP_NO_CACHE_DIR: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13.3'
+          architecture: x64
+      - name: Install pinned CDS into the disposable runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted Windows required' }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/cds-background-audit-evidence" | Out-Null
+          python -I -B install.py --root "$env:RUNNER_TEMP/cds-background-audit-install" --no-activate
+          python -m venv "$env:RUNNER_TEMP/cds-background-audit-qa"
+          $qa = "$env:RUNNER_TEMP/cds-background-audit-qa/Scripts/python.exe"
+          & $qa -I -B -m pip install --only-binary=:all: --require-hashes -r ci/requirements-test.lock
+          & $qa -I -B -m pip install --no-deps --no-build-isolation .
+      - name: Exercise the native background terminal lifecycle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $installed = @(Get-ChildItem "$env:RUNNER_TEMP/cds-background-audit-install/releases" -Directory)
+          if ($installed.Count -ne 1) { throw 'Expected one immutable release' }
+          $release = $installed[0].FullName
+          $descriptor = Get-Content "$release/installation.json" -Raw | ConvertFrom-Json
+          $native = Join-Path $descriptor.native_package 'bin/codex.exe'
+          $root = "$env:RUNNER_TEMP/cds-background-audit-native-run"
+          try {
+            & "$env:RUNNER_TEMP/cds-background-audit-qa/Scripts/python.exe" -I -B ci/verify_native_background_terminals.py --native "$native" --root $root
+          } finally {
+            if (Test-Path "$root/background-terminals.json") {
+              Copy-Item "$root/background-terminals.json" "$env:RUNNER_TEMP/cds-background-audit-evidence/native-terminal.json"
+            }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: native-terminal-audit-${{ github.sha }}
+          path: ${{ runner.temp }}/cds-background-audit-evidence/
+          if-no-files-found: error
+          retention-days: 14
+  job-primitives:
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13.3'
+          architecture: x64
+      - name: Exercise bounded Windows Job resource limits
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted Windows required' }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/cds-job-audit-evidence" | Out-Null
+          python -I -B ci/verify_windows_job_resources.py --output "$env:RUNNER_TEMP/cds-job-audit-evidence/job-resources.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: job-primitives-audit-${{ github.sha }}
+          path: ${{ runner.temp }}/cds-job-audit-evidence/
+          if-no-files-found: error
+          retention-days: 14
