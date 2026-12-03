@@ -147,18 +147,39 @@ jobs:
           $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
           "$digest  $filename" | Set-Content -Encoding utf8 (Join-Path $release 'SHA256SUMS')
           Copy-Item "$env:CDS_BUILD_ROOT/package/build-receipt.json", "$env:CDS_BUILD_ROOT/package/codex-package.json" -Destination $evidence
-      - name: Verify the packaged app-server with an ordinary Windows account
-        timeout-minutes: 20
+      - name: Check out the deployed release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d57177fbd70b92ee3202c7d625b8635f2ab012c5
+          path: deployed
+          persist-credentials: false
+      - name: Verify the installed app-server with an ordinary Windows account
+        timeout-minutes: 30
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $evidence = Join-Path $env:RUNNER_TEMP 'cds-win-shell-evidence'
-          $venv = Join-Path $env:RUNNER_TEMP 'cds-win-shell-venv'
-          python -I -B -m venv $venv
-          $python = Join-Path $venv 'Scripts/python.exe'
+          $target = 'x86_64-pc-windows-msvc'
+          $archive = @(Get-ChildItem "$env:CDS_BUILD_ROOT/candidate" -Filter "*$target.tar.gz" -File)
+          if ($archive.Count -ne 1) { throw 'Expected one Windows candidate archive' }
+          $previous = "$env:CDS_BUILD_ROOT/check-installed-previous"
+          $current = "$env:CDS_BUILD_ROOT/check-installed-current"
+          python -I -B deployed/install.py --root $previous --no-activate
+          python -I -B install.py --root $current --no-activate --native-archive $archive[0].FullName --native-manifest "$env:CDS_BUILD_ROOT/candidate/runtime-$target.json"
+          function Get-Release($root) {
+            $releases = @(Get-ChildItem "$root/releases" -Directory)
+            if ($releases.Count -ne 1) { throw 'Expected one installed release' }
+            return $releases[0].FullName
+          }
+          $previousRelease = Get-Release $previous
+          $currentRelease = Get-Release $current
+          $previousInstallation = Get-Content "$previousRelease/installation.json" -Raw | ConvertFrom-Json
+          $currentInstallation = Get-Content "$currentRelease/installation.json" -Raw | ConvertFrom-Json
+          $previousNative = Join-Path $previousInstallation.native_package 'bin/codex.exe'
+          $currentNative = Join-Path $currentInstallation.native_package 'bin/codex.exe'
+          $python = Join-Path $currentRelease 'venv/Scripts/python.exe'
           & $python -I -m pip install --only-binary=:all: --require-hashes -r ci/requirements-test.lock
-          & $python -I -m pip install --no-deps --no-build-isolation .
-          & $python -B ci/verify_windows_session_shell.py --native "$env:CDS_BUILD_ROOT/package/bin/codex.exe" --output (Join-Path $evidence 'windows-session-shell.json')
+          & $python -B ci/verify_windows_session_shell.py --native $currentNative --previous-native $previousNative --output (Join-Path $evidence 'windows-session-shell.json')
       - name: Retain source and compile evidence
         if: always()
         run: |

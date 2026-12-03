@@ -22,7 +22,7 @@ def recipe_prefix_through(recipe, filename):
 
 def qualified_recipe_before_capacity_replay(recipe):
     """Keep historical public recipe pins independent of the new shared overlay."""
-    recipe={**recipe,'overlays':[row for row in recipe['overlays'] if row['file'] not in {'guardian-provider-transport-0164.patch','migration-checksum-eol-0164.patch','restored-call-capacity-0164.patch','capacity-cancel-owned-commit-0164.patch','windows-host-boundaries-0164.patch','capacity-historical-typed-projection-0164.patch','windows-service-station-bootstrap-0164.patch','capacity-historical-text-projection-0164.patch','capacity-irreducible-pair-fixture-0164.patch','capacity-token-budget-old-gap-continuation-0164.patch','windows-interactive-runner-bootstrap-0164.patch','windows-ancestor-metadata-synchronize-0164.patch','windows-managed-metadata-provision-0164.patch','windows-managed-admin-maintenance-0164.patch','windows-curated-plugin-git-atomic-spawn-0164.patch','windows-plugin-git-atomic-complete-0164.patch'}]}
+    recipe={**recipe,'overlays':[row for row in recipe['overlays'] if row['file'] not in {'guardian-provider-transport-0164.patch','migration-checksum-eol-0164.patch','restored-call-capacity-0164.patch','capacity-cancel-owned-commit-0164.patch','windows-host-boundaries-0164.patch','capacity-historical-typed-projection-0164.patch','windows-service-station-bootstrap-0164.patch','capacity-historical-text-projection-0164.patch','capacity-irreducible-pair-fixture-0164.patch','capacity-token-budget-old-gap-continuation-0164.patch','windows-interactive-runner-bootstrap-0164.patch','windows-ancestor-metadata-synchronize-0164.patch','windows-managed-metadata-provision-0164.patch','windows-managed-admin-maintenance-0164.patch','windows-curated-plugin-git-atomic-spawn-0164.patch','windows-plugin-git-atomic-complete-0164.patch','windows-session-powershell-0164.patch'}]}
     index=overlay_index(recipe,'payload-request-capacity-replay.patch')
     return {**recipe,'overlays':recipe['overlays'][:index]+recipe['overlays'][index+1:]}
 
@@ -821,3 +821,16 @@ def test_p37_metadata_handle_patch_preserves_exact_previous_targets():
         assert build.native_recipe_identity(target,current) == build.native_recipe_identity(target,previous)
         assert build.overlay_source_hashes(target,current) == build.overlay_source_hashes(target,previous)
     assert build.native_recipe_identity(WIN,current) != build.native_recipe_identity(WIN,previous)
+
+
+def test_windows_session_shell_overlay_preserves_other_platform_builds():
+    current = build.runtime_recipe()
+    previous = recipe_prefix_through(current, 'windows-plugin-git-atomic-complete-0164.patch')
+    assert current['overlays'][:-1] == previous['overlays']
+    leaf = current['overlays'][-1]
+    assert leaf['file'] == 'windows-session-powershell-0164.patch'
+    assert build.sha(ROOT / 'native' / leaf['file']) == leaf['sha256']
+    assert set(leaf['changes_by_target']) == {WIN}
+    for target in TARGETS:
+        changed = build.native_recipe_identity(target, current) != build.native_recipe_identity(target, previous)
+        assert changed == (target == WIN)

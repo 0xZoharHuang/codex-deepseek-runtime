@@ -38,7 +38,15 @@ PROMPT = 'CDS_WINDOWS_SESSION_SHELL_'
 FINISHED = 'CDS_WINDOWS_SESSION_SHELL_DONE'
 OUTPUT_PROOF = re.compile(r'(?m)^CDS_PS_PROOF=([A-Za-z0-9+/=]+)\r?$')
 PROPERTIES = {'cmd', 'workdir', 'yield_time_ms', 'max_output_tokens'}
-FORBIDDEN = {'shell', 'login', 'sandbox_permissions', 'justification', 'prefix_rule'}
+SHELL_OPTIONS = {'shell', 'login'}
+APPROVAL_OPTIONS = {'sandbox_permissions', 'justification', 'prefix_rule'}
+EXTERNAL = {'type': 'externalSandbox', 'networkAccess': 'restricted'}
+MANAGED = {'type': 'readOnly', 'networkAccess': False}
+SCHEMA_POLICIES = {
+    'external_on_request': ('on-request', EXTERNAL),
+    'managed_never': ('never', MANAGED),
+    'managed_on_request': ('on-request', MANAGED),
+}
 
 
 def ps_literal(value):
@@ -105,13 +113,14 @@ class ModelFixture:
 
     def reply(self, request, payload):
         self.calls += 1
-        require(self.calls <= 20, 'Bounded model fixture received too many requests')
+        require(self.calls <= 30, 'Bounded model fixture received too many requests')
         require(request.headers.get('Authorization') == 'Bearer ' + FIXTURE_KEY,
                 'The bundled gateway did not send the synthetic upstream credential')
         history = payload['input']
         user = next(item for item in reversed(history) if item.get('role') == 'user')
         prompt = get_text(user['content'])
-        require(prompt.startswith(PROMPT) and prompt[len(PROMPT):] in self.cases,
+        special = set(SCHEMA_POLICIES) | {'migration_seed', 'migration_resume'}
+        require(prompt.startswith(PROMPT) and prompt[len(PROMPT):] in self.cases.keys() | special,
                 'The upstream model received a non-fixture user prompt')
         case = prompt[len(PROMPT):]
         self.last_case = case
@@ -123,11 +132,22 @@ class ModelFixture:
             self.outputs[case] = get_text(outputs[0]['output'])
             return web.Response(text=events(text=FINISHED), content_type='text/event-stream')
         require(case not in self.inventory, 'The model command was issued more than once')
-        if case == 'cold':
+        if case in {'cold', 'migration_resume'}:
+            seed = 'default' if case == 'cold' else 'migration_seed'
+            seed_id = f'call_shell_fixture_{seed}'
             original = [item for item in history if item.get('type') == 'function_call_output'
-                        and item.get('call_id') == 'call_shell_fixture_default']
+                        and item.get('call_id') == seed_id]
             require(len(original) == 1 and OUTPUT_PROOF.search(get_text(original[0]['output'])),
                     'Cold resume did not deliver the original command receipt to the model')
+            if case == 'migration_resume':
+                old_calls = [item for item in history if item.get('type') == 'function_call'
+                             and item.get('call_id') == seed_id]
+                require(len(old_calls) == 1, 'Candidate did not preserve the previous release tool call')
+                old_args = json.loads(old_calls[0]['arguments'])
+                require(old_args.get('shell') == Path(self.expected_shell).stem
+                        and old_args.get('login') is False
+                        and old_args.get('sandbox_permissions') == 'use_default',
+                        'Candidate altered historical tool arguments while narrowing the current schema')
         aliases = {Registry().add('exec_command', namespace, 'function').wire
                    for namespace in (None, 'functions')}
         tools = [tool for tool in payload['tools'] if tool.get('type') == 'function'
@@ -136,12 +156,23 @@ class ModelFixture:
         tool = tools[0]
         properties = set(tool['parameters']['properties'])
         self.inventory[case] = sorted(properties)
-        require(not properties & FORBIDDEN, 'Unsupported shell or approval fields reached the model')
-        require(PROPERTIES <= properties <= PROPERTIES | {'tty'},
-                'Unexpected direct exec_command schema for single environment external/never')
+        extra_properties = {'tty'}
+        if case == 'migration_seed':
+            require(SHELL_OPTIONS | APPROVAL_OPTIONS <= properties,
+                    'Previous release did not advertise the expected historical tool contract')
+            extra_properties |= SHELL_OPTIONS | APPROVAL_OPTIONS | {'additional_permissions'}
+        elif case == 'managed_on_request':
+            require(APPROVAL_OPTIONS <= properties,
+                    'The candidate removed supported approvals from the managed on-request schema')
+            extra_properties |= APPROVAL_OPTIONS | {'additional_permissions'}
+        require(PROPERTIES <= properties <= PROPERTIES | extra_properties,
+                f'Unexpected native exec_command schema for fixture case {case}')
         require(set(tool['parameters'].get('required', [])) == {'cmd'},
                 'Native schema must require only the command')
-        if self.cases[case] is None or case == 'alias':
+        if case in SCHEMA_POLICIES:
+            return web.Response(text=events(text=FINISHED), content_type='text/event-stream')
+        requested_shell = self.cases.get(case)
+        if requested_shell is None or case == 'alias':
             command = session_script(self.input_file)
         else:
             target = self.side_effect(case)
@@ -151,8 +182,10 @@ class ModelFixture:
             command = f'echo unexpected > "{target}"'
         arguments = {'cmd': command, 'workdir': str(self.workspace),
                      'yield_time_ms': 10_000, 'max_output_tokens': 1500}
-        if self.cases[case] is not None:
-            arguments['shell'] = self.cases[case]
+        if requested_shell is not None:
+            arguments['shell'] = requested_shell
+        if case == 'migration_seed':
+            arguments.update(shell=Path(self.expected_shell).stem, login=False, sandbox_permissions='use_default')
         call = {'type': 'function_call', 'name': tool['name'], 'id': f'fc_{case}', 'call_id': call_id,
                 'status': 'completed', 'arguments': json.dumps(arguments)}
         return web.Response(text=events(output=[call]), content_type='text/event-stream')
@@ -213,11 +246,12 @@ class AppServer:
     async def turn(self, thread, workspace, case, remote=True):
         event_start = len(self.events)
         environment = ENVIRONMENT if remote else 'local'
+        approval, sandbox = SCHEMA_POLICIES.get(case, ('never', EXTERNAL))
         turn_id = (await self.call('turn/start', {
             'threadId': thread,
             'input': [{'type': 'text', 'text': PROMPT + case, 'textElements': []}],
-            'approvalPolicy': 'never',
-            'sandboxPolicy': {'type': 'externalSandbox', 'networkAccess': 'restricted'},
+            'approvalPolicy': approval,
+            'sandboxPolicy': sandbox,
             'environments': [{'environmentId': environment, 'cwd': str(workspace)}],
         }))['turn']['id']
         async with asyncio.timeout(45):
@@ -270,7 +304,7 @@ def verify_turn(model, expected_sid, case, turn_id, notifications, remote):
                if e['method'] in {'item/started', 'item/completed'}
                and e['params']['item']['type'] == 'commandExecution']
     result = {'turn_id': turn_id, 'schema': model.inventory[case], 'tool_output_returned': True}
-    if model.cases[case] is not None and case != 'alias':
+    if model.cases.get(case) is not None and case != 'alias':
         require(not actions and not model.side_effect(case).exists(),
                 f'A command was executed after rejecting the shell in {case}')
         for phrase in ('exec_command uses the session PowerShell', 'omit shell', model.expected_shell):
@@ -306,7 +340,7 @@ def verify_turn(model, expected_sid, case, turn_id, notifications, remote):
             'ordinary_windows_token': remote, 'powershell_literal_path_read': True}
 
 
-async def qualify(native, helper, root, workspace, url, token, expected_sid, controller_sid, report):
+async def qualify(native, previous_native, helper, root, workspace, url, token, expected_sid, controller_sid, report):
     home = root / 'controller'
     pwsh = Path(r'C:\Program Files\PowerShell\7\pwsh.exe')
     model = ModelFixture(workspace, 'pwsh.exe' if pwsh.is_file() else 'powershell.exe')
@@ -338,8 +372,41 @@ async def qualify(native, helper, root, workspace, url, token, expected_sid, con
                         if model.error:
                             raise model.error from error
                         raise
-                    sid = expected_sid if remote else controller_sid
-                    report['cases'][case] = verify_turn(model, sid, case, turn, events, remote)
+                    if case in SCHEMA_POLICIES:
+                        approval, sandbox = SCHEMA_POLICIES[case]
+                        require(case not in model.outputs, 'Schema-only comparison unexpectedly used a tool')
+                        require(not any(event.get('params', {}).get('item', {}).get('type') == 'commandExecution'
+                                        for event in events), 'Schema-only comparison unexpectedly launched a command')
+                        report['cases'][case] = {'turn_id': turn, 'schema': model.inventory[case],
+                                                 'approval_policy': approval, 'sandbox': sandbox['type'],
+                                                 'command_events': 0}
+                    else:
+                        sid = expected_sid if remote else controller_sid
+                        report['cases'][case] = verify_turn(model, sid, case, turn, events, remote)
+
+                if previous_native is not None:
+                    async with app_server(previous_native, home, workspace, gateway.port) as peer:
+                        report['last_stage'] = 'start_previous_release'
+                        await peer.environment(workspace, url, token, model.expected_shell)
+                        opened = await peer.call('thread/start', {
+                            'cwd': str(workspace), 'ephemeral': False, 'approvalPolicy': 'never',
+                            'environments': [{'environmentId': ENVIRONMENT, 'cwd': str(workspace)}],
+                        })
+                        previous_thread = str(uuid.UUID(opened['thread']['id']))
+                        previous_pid = peer.process.pid
+                        await verify_case(peer, previous_thread, 'migration_seed')
+                    async with app_server(native, home, workspace, gateway.port) as peer:
+                        report['last_stage'] = 'resume_previous_release'
+                        await peer.environment(workspace, url, token, model.expected_shell)
+                        require(peer.process.pid != previous_pid, 'Candidate did not start a fresh App Server')
+                        restored = await peer.call('thread/resume', {'threadId': previous_thread, 'cwd': str(workspace),
+                                                                    'approvalPolicy': 'never', 'excludeTurns': True})
+                        require(restored['thread']['id'] == previous_thread,
+                                'Candidate did not restore the previous release thread UUID')
+                        await verify_case(peer, previous_thread, 'migration_resume')
+                    report['previous_release_cold_resume'] = {'thread_id': previous_thread, 'fresh_app_server': True,
+                                                              'same_profile': True, 'restored_old_tool_receipt': True,
+                                                              'restored_old_tool_arguments': True}
 
                 async with app_server(native, home, workspace, gateway.port) as peer:
                     report['last_stage'] = 'register_first_executor'
@@ -384,6 +451,8 @@ async def qualify(native, helper, root, workspace, url, token, expected_sid, con
                     require(local_thread != thread, 'Local comparison shared the remote test thread')
                     for case in ('local_default', 'local_foreign', 'local_cmd'):
                         await verify_case(peer, local_thread, case, remote=False)
+                    for case in SCHEMA_POLICIES:
+                        await verify_case(peer, local_thread, case, remote=False)
     finally:
         report['upstream_model_requests'] = model.calls
         report['observed_schemas'] = model.inventory
@@ -392,7 +461,8 @@ async def qualify(native, helper, root, workspace, url, token, expected_sid, con
         await runner.cleanup()
 
 
-async def verify(native, helper, root, workspace, url, token, kernel, process, expected_sid, controller_sid, report):
+async def verify(native, previous_native, helper, root, workspace, url, token,
+                 kernel, process, expected_sid, controller_sid, report):
     # Use the existing native handshake probe to wait for the owned worker's listener.
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8), trust_env=False) as session:
         connection = await connect(session, url, token, kernel, process.process)
@@ -400,12 +470,14 @@ async def verify(native, helper, root, workspace, url, token, kernel, process, e
             hello = await Rpc(connection).initialize()
             require(hello['environmentInfo']['platformOs'] == 'windows',
                     'Native exec-server did not report Windows')
-    await qualify(native, helper, root, workspace, url, token, expected_sid, controller_sid, report)
+    await qualify(native, previous_native, helper, root, workspace, url, token,
+                  expected_sid, controller_sid, report)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--native', type=Path, required=True, help='Candidate packaged bin/codex.exe')
+    parser.add_argument('--previous-native', type=Path, help='Previous packaged bin/codex.exe for cold migration')
     parser.add_argument('--output', type=Path, required=True, help='Fresh fixture JSON receipt')
     args = parser.parse_args()
     require(os.name == 'nt' and os.environ.get('GITHUB_ACTIONS') == 'true'
@@ -416,6 +488,7 @@ def main():
     require(not args.output.exists() and args.output.parent.is_dir(), 'Specify a writable fresh receipt path')
     helper = native.with_name('codex-http-transport.exe').resolve(strict=True)
     manifest = (native.parent.parent / 'codex-package.json').resolve(strict=True)
+    previous_native = args.previous_native.resolve(strict=True) if args.previous_native else None
     account = 'cdsq' + secrets.token_hex(6)
     password = 'Cds!45_' + secrets.token_hex(16)
     token = secrets.token_urlsafe(32)
@@ -426,6 +499,13 @@ def main():
               'approval_policy': 'never', 'sandbox': 'externalSandbox', 'network_access': 'restricted',
               'native_sha256': digest(native), 'native_http_sha256': digest(helper),
               'native_package_manifest_sha256': digest(manifest)}
+    if previous_native is not None:
+        require(previous_native.is_file() and previous_native.name.casefold() == 'codex.exe',
+                'Previous packaged codex.exe required')
+        report['previous_native_sha256'] = digest(previous_native)
+        require(report['previous_native_sha256'] != report['native_sha256'],
+                'Cold migration requires different previous and candidate native binaries')
+        report['previous_manifest_sha256'] = digest(previous_native.parent.parent / 'codex-package.json')
     process = None
     root_created = account_created = False
     try:
@@ -458,7 +538,7 @@ def main():
         ], workspace)
         require(sid_of(kernel, security, process.process) == expected_sid,
                 'The native worker did not have the temporary Windows user token')
-        asyncio.run(verify(native, helper, root, workspace, url, token, kernel, process,
+        asyncio.run(verify(native, previous_native, helper, root, workspace, url, token, kernel, process,
                            expected_sid, controller_sid, report))
         report['status'] = 'passed'
     except Exception as error:

@@ -91,7 +91,7 @@
              ));
          }
 +        if self.options.cds_windows_session_shell
-+            && (turn.approval_policy() == AskForApproval::Never
++            && (context.step_context.settings.approval_policy() == AskForApproval::Never
 +                || matches!(
 +                    turn_environment.permission_profile(),
 +                    PermissionProfile::External { .. }
@@ -165,7 +165,7 @@
  use codex_protocol::protocol::MultiAgentVersion;
  use codex_tools::IndirectNamespacePrefixes;
  use codex_tools::ResponsesApiNamespaceTool;
-@@ -1254,11 +1255,30 @@
+@@ -1254,11 +1255,27 @@
      let exec_permission_approvals_enabled = features.enabled(Feature::ExecPermissionApprovals)
          && context.tool_policy.expose_additional_permissions;
      let include_environment_id = matches!(environment_mode, ToolEnvironmentMode::Multiple);
@@ -177,15 +177,12 @@
 +        && std::env::var_os("CODEX_DEEPSEEK_POLICY_HOME").is_some();
 +    let constrained_approvals = cds_windows_session_shell
 +        && (turn_context.approval_policy() == AskForApproval::Never
-+            || (matches!(
-+                turn_context.permission_profile(),
-+                PermissionProfile::External { .. }
-+            ) && context.environments.turn_environments().all(|environment| {
++            || context.environments.turn_environments().all(|environment| {
 +                matches!(
 +                    environment.permission_profile(),
 +                    PermissionProfile::External { .. }
 +                )
-+            })));
++            }));
      let options = ExecCommandHandlerOptions {
          allow_tty: features.enabled(Feature::UnifiedExecTty),
          exec_permission_approvals_enabled,
