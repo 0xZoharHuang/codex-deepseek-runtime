@@ -2,15 +2,15 @@
 
 CDS 把原生 Codex CLI 连接到 OpenRouter 上的固定 DeepSeek 模型。你可以直接在终端工作，也可以让另一个 agent 通过原生 `exec` 或 `app-server` 使用它。文件修改、工具执行、审批、沙箱、会话恢复和子智能体都由 Codex runtime 负责。每份 CDS 安装有独立的入口、凭据和会话目录。
 
-安装时按平台固定源码 tag，使用该 tag 的清单选择原生包。当前发行版包含图片缓存格式 3、按图并发与显式安全回滚。Windows 使用 P41 原生组件，Linux 和 macOS 沿用各自的 P35 组件。维护版修复并行工具历史、子智能体消息和中断推理回放。0.7.5 补充上游错误的有限安全诊断，并统一保护失败正文、header、generation 候选和异常信息中的已知凭据，范围见[维护说明](reports/releases/0.7.5/README.md)；0.7.4 的输出边界修复见[原始说明](reports/releases/0.7.4/README.md)；上一维护版见[0.7.3](reports/releases/0.7.3/README.md)；既有发布与验收记录见 [v0.7.2](reports/releases/0.7.2/README.md)，[v0.7.1](reports/releases/0.7.1/README.md)、[v0.7.0](reports/releases/0.7.0/README.md) 与 [v0.6.15](reports/releases/0.6.15/README.md) 作为历史发布记录保留。[各平台使用与升级方案](docs/STABLE_PLAN.zh-CN.md)
+安装时按平台固定源码 tag，使用该 tag 的清单选择原生包。当前发行版包含图片缓存格式 3、按图并发与显式安全回滚。Windows 使用 P42 原生组件，Linux 和 macOS 沿用各自的 P35 组件。维护版修复并行工具历史、子智能体消息和中断推理回放。0.7.5 补充上游错误的有限安全诊断，并统一保护失败正文、header、generation 候选和异常信息中的已知凭据，范围见[维护说明](reports/releases/0.7.5/README.md)；0.7.4 的输出边界修复见[原始说明](reports/releases/0.7.4/README.md)；上一维护版见[0.7.3](reports/releases/0.7.3/README.md)；既有发布与验收记录见 [v0.7.2](reports/releases/0.7.2/README.md)，[v0.7.1](reports/releases/0.7.1/README.md)、[v0.7.0](reports/releases/0.7.0/README.md) 与 [v0.6.15](reports/releases/0.6.15/README.md) 作为历史发布记录保留。[各平台使用与升级方案](docs/STABLE_PLAN.zh-CN.md)
 
 | 平台 | 源码 tag（对应平台 Release 开放后使用） | 适用环境与版本记录 |
 | --- | --- | --- |
-| Windows x86_64 | `v0.7.18` | 沿用 [v0.7.1 的 P41 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/tag/v0.7.1)。 |
-| Linux x86_64 GNU | `v0.7.18` | Ubuntu 24.04 / WSL，沿用 [v0.6.10 的 P35 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/tag/v0.6.10)。 |
-| macOS Apple Silicon | `v0.7.18` | 沿用 [native-macos-p35 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/tag/native-macos-p35)。 |
+| Windows x86_64 | `v0.7.19` | [P42 Windows 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/tag/v0.7.19)。 |
+| Linux x86_64 GNU | `v0.7.19` | Ubuntu 24.04 / WSL，沿用 [v0.6.10 的 P35 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/tag/v0.6.10)。 |
+| macOS Apple Silicon | `v0.7.19` | 沿用 [native-macos-p35 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/tag/native-macos-p35)。 |
 
-v0.7.18 从该 tag 的源码安装适配器，并由平台清单选择固定原生归档。支持独立的 opaque 历史回放身份和可验证的旧历史迁移，便于在同一员工资料中轮换 OpenRouter 密钥。各平台的发布状态与安装证据以 [GitHub Releases](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases) 的说明和附件为准。[v0.7.18 使用与边界](reports/releases/0.7.18/README.md)
+v0.7.19 修复 Windows 上 `exec_command` 遇到无效 shell 时启动 CMD 的问题。命令使用会话选定的 PowerShell。有 PowerShell 7 时优先使用它，否则使用 Windows PowerShell 5.1。安装器按平台校验固定原生包。[v0.7.19 验收与升级](reports/releases/0.7.19/README.md) · [v0.7.18 回放身份和密钥轮换](reports/releases/0.7.18/README.md)
 
 **0.7.9 Windows 安装维护候选**：升级时保留安装根目录及原生程序容器内已验证的非继承元数据授权；对无法安全识别的现有安装 ACL 明确拒绝，避免悄悄重置。其他用户和现有运行中的任务不应被覆盖。[维护范围](reports/releases/0.7.9/README.md)
 
@@ -86,7 +86,7 @@ Linux 的既有实际宿主包括 Ubuntu 24.04 GNU / WSL、普通 Linux UID。�
 
 ## 安装并运行
 
-先在发行页确认本平台的 v0.7.18 可用，再按上表获取固定 tag 的源码。安装器会校验平台、构建配方、工具链、归档摘要和完整文件清单。正常安装无需编译 Rust。
+先在发行页确认本平台的 v0.7.19 可用，再按上表获取固定 tag 的源码。安装器会校验平台、构建配方、工具链、归档摘要和完整文件清单。正常安装无需编译 Rust。
 
 已有任务继续使用自己的不可变入口。并行验证或升级先用新目录及下文 --no-activate，当前任务完成后再切换，不覆盖正在使用的启动器、profile 或 sandbox 目录。
 
@@ -97,7 +97,7 @@ Linux 的既有实际宿主包括 Ubuntu 24.04 GNU / WSL、普通 Linux UID。�
 在终端执行：
 
 ```sh
-git clone --branch v0.7.18 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.7.19 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 cd codex-deepseek
 python3 --version
 python3 install.py
@@ -115,7 +115,7 @@ codex-deepseek
 使用同样的源码和安装器。先确保 Python 能创建 venv，并已安装 OpenSSL 3 与 libcap 的运行库。桌面登录会话如需系统存储 key，还需要提供 `secret-tool` 的 `libsecret-tools` 和已解锁的 Secret Service。
 
 ```sh
-git clone --branch v0.7.18 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.7.19 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 cd codex-deepseek
 python3 --version
 python3 install.py
@@ -133,7 +133,7 @@ codex-deepseek
 以下 `python` 应指向自行安装的**原生 Windows Python**；它和 WSL 中的 Linux 安装是两套环境。优先在正常交互式 Windows 登录中设置凭据。
 
 ```powershell
-git clone --branch v0.7.18 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.7.19 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 Set-Location codex-deepseek
 python --version
 python install.py
@@ -152,19 +152,19 @@ Windows 安装升级会同步更新已有且校验为本项目管理的 `cds.exe
 
 ### 下载受限或并行验证版本
 
-检出 v0.7.18 后，下载该 tag 的平台清单所指定的原生归档。手工传入清单时，目标平台和原生构建配方仍须匹配当前源码，归档须匹配清单中的 SHA-256。
+检出 v0.7.19 后，下载该 tag 的平台清单所指定的原生归档。手工传入清单时，目标平台和原生构建配方仍须匹配当前源码，归档须匹配清单中的 SHA-256。
 
-| 平台 | v0.7.18 内的清单 | 本地应提供的归档 |
+| 平台 | v0.7.19 内的清单 | 本地应提供的归档 |
 | --- | --- | --- |
-| Windows x86_64 | [Windows 清单](native/runtime-x86_64-pc-windows-msvc.json) | [P41 Windows 归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.7.1/codex-deepseek-native-0.7.1-x86_64-pc-windows-msvc.tar.gz) |
+| Windows x86_64 | [Windows 清单](native/runtime-x86_64-pc-windows-msvc.json) | [P42 Windows 归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.7.19/codex-deepseek-native-0.7.19-x86_64-pc-windows-msvc.tar.gz) |
 | Linux x86_64 GNU | [Linux 清单](native/runtime-x86_64-unknown-linux-gnu.json) | [v0.6.10 Linux 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.6.10/codex-deepseek-native-0.6.10-x86_64-unknown-linux-gnu.tar.gz) |
 | macOS Apple Silicon | [macOS 清单](native/runtime.json) | [native-macos-p35 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/native-macos-p35/codex-native-aarch64-apple-darwin-p35.tar.gz) |
 
 ```powershell
-python install.py --native-archive "C:\verified\codex-deepseek-native-0.7.1-x86_64-pc-windows-msvc.tar.gz"
+python install.py --native-archive "C:\verified\codex-deepseek-native-0.7.19-x86_64-pc-windows-msvc.tar.gz"
 ```
 
-Linux 和 macOS 同样从 v0.7.18 源码运行 `python3 install.py --native-archive <本平台归档>`。归档名中的旧版本是原生资产的发行版本，安装后的 CDS 版本由源码 tag 决定。使用 `--wheelhouse <目录>` 时，安装器仍会检查 Python 依赖的固定散列。
+Linux 和 macOS 同样从 v0.7.19 源码运行 `python3 install.py --native-archive <本平台归档>`。归档名中的旧版本是原生资产的发行版本，安装后的 CDS 版本由源码 tag 决定。使用 `--wheelhouse <目录>` 时，安装器仍会检查 Python 依赖的固定散列。
 
 `--root <新安装目录> --no-activate` 保留当前命令入口，但仍会初始化新目录中的 `codex-home`。并行验证应使用此前不存在的新 root 和独立 home。直接运行不可变入口时，要显式设置相应 `CODEX_DEEPSEEK_HOME`；Windows 也可使用交付时已绑定 home 的绝对入口。不要假定通用入口会覆盖继承的 home 设置。
 

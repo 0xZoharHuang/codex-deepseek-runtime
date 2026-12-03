@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "release": "0.7.19",
+  "upstream_commit": "fe136d4e70ef2b5bbed40a2d22b3aabf267796d3",
+  "artifact": {
+    "build_run": 47040563242,
+    "sha256": "3f31b94d59eba95e609b5e08eb31767237d50eccb10eae90eea8d4aeb6577b3d",
+    "codex_exe_sha256": "05f9a557109725848707926dee2903432ff3a0343c79afb7c6cbf5a8ebf14961",
+    "size": 204200910
+  },
+  "hosted_windows": {
+    "run": 47053402396,
+    "shell": "pwsh.exe",
+    "cases": 17,
+    "loopback_model_requests": 31,
+    "ordinary_user": true,
+    "previous_release_cold_resume": true,
+    "restored_historical_arguments_and_tool_receipt": true
+  },
+  "physical_ordinary_windows": {
+    "version": "10.0.19045.0",
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "reasoning_effort": "max",
+    "shell": "powershell.exe",
+    "powershell_version": "5.1.19041.6456",
+    "approval": "never",
+    "sandbox": "externalSandbox",
+    "ordinary_user_identity_verified": true,
+    "commands_per_turn": [
+      7,
+      7
+    ],
+    "official_completed_requests_per_turn": [
+      6,
+      5
+    ],
+    "cmd_executable_starts": 0,
+    "function_argument_parse_errors": 0,
+    "same_uuid_cold_resume": true,
+    "here_string_literal_verified": true,
+    "rollout_sha256": "27ff613efc07e1ea89edfa5a7e027a7f999ee686bdb51b45a55e42d4c9e5170d",
+    "worker_and_temporary_account_removed": true,
+    "interactive_controller_task_removed": true
+  },
+  "adapter_regression": {
+    "passed": 3776,
+    "skipped": 70
+  },
+  "p41_baseline_process_receipts": {
+    "p41-powershell-case.json": "62bb7ca0b3312e00e730f668f958d2f48a3ef0cceb425a188aa4c942546073cf",
+    "p41-no-bash.json": "7f790ad1ec2441cbd6e9fac57600c9e957715f07cd5df0be2cb5ce483975bad7"
+  }
+}

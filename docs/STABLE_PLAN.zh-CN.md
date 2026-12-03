@@ -1,6 +1,6 @@
 # CDS 按平台安装、升级与回滚方案
 
-v0.7.18 沿用 Windows P41 和 Linux、macOS P35 原生归档。先在 [GitHub Releases](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases) 核对本平台的发行版及对应证据，再按 [README 安装步骤](../README.md#安装并运行)操作。本版可逐 home 显式启用普通路由故障切换。[v0.7.18 使用与边界](../reports/releases/0.7.18/README.md)
+v0.7.19 使用 Windows P42，Linux 和 macOS 继续使用各自的 P35 原生归档。Windows 集成方先在独立安装根验收，再于部署窗口为原 CDS home 切换入口，按原 UUID 恢复会话。PowerShell 7 和 Windows PowerShell 5.1 沿用原生运行时的选择顺序。旧版 P41 可用于滚回上一发布版本。[v0.7.19 验收与升级](../reports/releases/0.7.19/README.md) · [各平台安装步骤](../README.md#安装并运行)
 
 已有格式 2 图片缓存的旧 home 升级时，先让所有原生进程和网关自然退出，再用新入口运行 `codex-deepseek runtime image-cache-format --to 3`。回到 v0.6.15 时，先用新入口运行 `codex-deepseek runtime image-cache-format --to 2`，再切回旧入口。[格式迁移、回滚和失败处理](image-cache-formats.zh-CN.md) · [v0.7.0 实测回执](../reports/releases/0.7.0/README.md)
 
@@ -51,7 +51,7 @@ Windows x64 的 v0.6.14 已从公开 tag 和默认归档 URL 在独立 Windows r
 
 ```sh
 # 从相同版本源码目录执行；验证目录应此前不存在。
-CDS_CHECK_ROOT="$HOME/.local/share/codex-deepseek-0.7.18-check"
+CDS_CHECK_ROOT="$HOME/.local/share/codex-deepseek-0.7.19-check"
 python3 install.py --root "$CDS_CHECK_ROOT" --no-activate
 ```
 
