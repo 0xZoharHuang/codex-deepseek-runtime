@@ -1,0 +1,199 @@
+--- a/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs
++++ b/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs
+@@ -6,6 +6,8 @@
+ use crate::exec_policy::prompt_is_rejected_by_policy;
+ use crate::function_tool::FunctionCallError;
+ use crate::maybe_emit_implicit_skill_invocation;
++use crate::sandboxing::SandboxPermissions;
++use crate::shell::ShellType;
+ use crate::tools::context::ExecCommandToolOutput;
+ use crate::tools::context::ToolInvocation;
+ use crate::tools::context::ToolPayload;
+@@ -34,6 +36,8 @@
+ use codex_features::Feature;
+ use codex_otel::SessionTelemetry;
+ use codex_otel::TOOL_CALL_UNIFIED_EXEC_METRIC;
++use codex_protocol::models::PermissionProfile;
++use codex_protocol::protocol::AskForApproval;
+ use codex_sandboxing::SandboxManager;
+ use codex_sandboxing::SandboxType;
+ use codex_sandboxing::SandboxablePreference;
+@@ -55,12 +59,22 @@
+ // A byte limit is a conservative hard token bound even for byte-fallback tokenizers.
+ const EXEC_COMMAND_REJECTION_MAX_BYTES: usize = 900;
+ 
++fn matches_session_shell(requested: &str, selected: &Path) -> bool {
++    requested.eq_ignore_ascii_case(&selected.to_string_lossy())
++        || [selected.file_name(), selected.file_stem()]
++            .into_iter()
++            .flatten()
++            .any(|name| requested.eq_ignore_ascii_case(&name.to_string_lossy()))
++}
++
+ #[derive(Clone, Copy)]
+ pub(crate) struct ExecCommandHandlerOptions {
+     pub(crate) allow_tty: bool,
+     pub(crate) exec_permission_approvals_enabled: bool,
+     pub(crate) include_environment_id: bool,
+     pub(crate) include_windows_shell_guidance: bool,
++    pub(crate) cds_windows_session_shell: bool,
++    pub(crate) constrained_approvals: bool,
+ }
+ 
+ #[derive(Clone, Copy)]
+@@ -83,6 +97,8 @@
+                 exec_permission_approvals_enabled: false,
+                 include_environment_id: false,
+                 include_windows_shell_guidance: cfg!(windows),
++                cds_windows_session_shell: false,
++                constrained_approvals: false,
+             },
+         }
+     }
+@@ -121,13 +137,28 @@
+             ExecCommandLifetime::Interactive => spec,
+             ExecCommandLifetime::OneShot => one_shot_exec_command_spec(spec),
+         };
+-        if !self.options.allow_tty
+-            && let ToolSpec::Function(spec) = &mut spec
+-        {
+-            spec.parameters
+-                .properties
+-                .get_or_insert_default()
+-                .remove("tty");
++        if let ToolSpec::Function(spec) = &mut spec {
++            let properties = spec.parameters.properties.get_or_insert_default();
++            if !self.options.allow_tty {
++                properties.remove("tty");
++            }
++            if self.options.cds_windows_session_shell {
++                properties.remove("shell");
++                properties.remove("login");
++                spec.description.push_str(
++                    "\nUse the selected environment's session shell. Windows commands use PowerShell.",
++                );
++            }
++            if self.options.constrained_approvals {
++                for name in [
++                    "sandbox_permissions",
++                    "justification",
++                    "prefix_rule",
++                    "additional_permissions",
++                ] {
++                    properties.remove(name);
++                }
++            }
+         }
+         spec
+     }
+@@ -237,6 +268,27 @@
+                 "TTY execution is disabled by config; omit `tty` or set it to false.".to_string(),
+             ));
+         }
++        if self.options.cds_windows_session_shell
++            && (turn.approval_policy() == AskForApproval::Never
++                || matches!(
++                    turn_environment.permission_profile(),
++                    PermissionProfile::External { .. }
++                ))
++        {
++            if args
++                .sandbox_permissions
++                .is_some_and(|value| value != SandboxPermissions::UseDefault)
++                || args.additional_permissions.is_some()
++            {
++                return Err(FunctionCallError::RespondToModel(
++                    "This session does not allow per-command permission changes; omit sandbox_permissions and additional_permissions.".to_string(),
++                ));
++            }
++            // A formerly valid default marker carries no change in permission intent.
++            args.sandbox_permissions = None;
++            args.justification = None;
++            args.prefix_rule = None;
++        }
+         let sandbox_permissions =
+             resolve_sandbox_permissions(args.sandbox_permissions, args.justification.as_deref())?;
+         let hook_command = args.cmd.clone();
+@@ -256,6 +308,40 @@
+             .clone()
+             .map(Arc::new)
+             .unwrap_or_else(|| session.user_shell());
++        let selected_windows = turn_environment
++            .executor_platform_os
++            .as_deref()
++            .map_or_else(
++                || {
++                    !environment.is_remote()
++                        || cwd.infer_path_convention() == Some(PathConvention::Windows)
++                },
++                |platform| platform == "windows",
++            );
++        if self.options.cds_windows_session_shell && selected_windows {
++            let executable = shell.shell_path.to_string_lossy();
++            if shell.shell_type != ShellType::PowerShell {
++                return Err(FunctionCallError::RespondToModel(format!(
++                    "exec_command requires PowerShell for this Windows session; selected shell is `{executable}`. Enable pwsh.exe or Windows PowerShell and reopen the session."
++                )));
++            }
++            if let Some(requested) = args.shell.take()
++                && !matches_session_shell(&requested, &shell.shell_path)
++            {
++                return Err(FunctionCallError::RespondToModel(format!(
++                    "exec_command uses the session PowerShell (`{executable}`); omit shell."
++                )));
++            }
++            if args
++                .login
++                .take()
++                .is_some_and(|login| login != turn_environment.config().allow_login_shell)
++            {
++                return Err(FunctionCallError::RespondToModel(
++                    "exec_command uses the session login policy; omit login.".to_string(),
++                ));
++            }
++        }
+         // TODO(anp): Resolve requested shells in remote environments instead of restricting
+         // commands to the reported default shell.
+         if environment.is_remote()
+--- a/codex-rs/core/src/tools/spec_plan.rs
++++ b/codex-rs/core/src/tools/spec_plan.rs
+@@ -78,6 +78,7 @@
+ use codex_protocol::openai_models::InputModality;
+ use codex_protocol::openai_models::ModelInfo;
+ use codex_protocol::openai_models::ToolMode;
++use codex_protocol::protocol::AskForApproval;
+ use codex_protocol::protocol::MultiAgentVersion;
+ use codex_tools::IndirectNamespacePrefixes;
+ use codex_tools::ResponsesApiNamespaceTool;
+@@ -1254,11 +1255,30 @@
+     let exec_permission_approvals_enabled = features.enabled(Feature::ExecPermissionApprovals)
+         && context.tool_policy.expose_additional_permissions;
+     let include_environment_id = matches!(environment_mode, ToolEnvironmentMode::Multiple);
++    let include_windows_shell_guidance =
++        should_include_windows_shell_guidance(context.environments);
++    let cds_windows_session_shell = cfg!(windows)
++        && include_windows_shell_guidance
++        && turn_context.config.model_provider_id == "deepseek_runtime"
++        && std::env::var_os("CODEX_DEEPSEEK_POLICY_HOME").is_some();
++    let constrained_approvals = cds_windows_session_shell
++        && (turn_context.approval_policy() == AskForApproval::Never
++            || (matches!(
++                turn_context.permission_profile(),
++                PermissionProfile::External { .. }
++            ) && context.environments.turn_environments().all(|environment| {
++                matches!(
++                    environment.permission_profile(),
++                    PermissionProfile::External { .. }
++                )
++            })));
+     let options = ExecCommandHandlerOptions {
+         allow_tty: features.enabled(Feature::UnifiedExecTty),
+         exec_permission_approvals_enabled,
+         include_environment_id,
+-        include_windows_shell_guidance: should_include_windows_shell_guidance(context.environments),
++        include_windows_shell_guidance,
++        cds_windows_session_shell,
++        constrained_approvals,
+     };
+     if features.enabled(Feature::UnifiedExec) {
+         registry.add(ExecCommandHandler::new(options));

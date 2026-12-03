@@ -1,0 +1,201 @@
+name: Windows native session shell candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/windows-session-shell]
+    paths:
+      - .github/workflows/windows-session-shell-candidate.yml
+      - build_native.py
+      - package_native.py
+      - requirements.lock
+      - native/**
+      - ci/requirements-test.lock
+      - ci/verify_windows_session_shell.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-session-shell-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-candidate:
+    runs-on: windows-2025
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PIP_NO_CACHE_DIR: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Select fixed Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13.3'
+          architecture: x64
+      - name: Measure disposable runner capacity
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') {
+            throw 'Disposable hosted x64 Windows runner required'
+          }
+          $evidence = Join-Path $env:RUNNER_TEMP 'cds-win-shell-evidence'
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          $disks = @([System.IO.DriveInfo]::GetDrives() |
+            Where-Object { $_.DriveType -eq [System.IO.DriveType]::Fixed -and $_.IsReady } |
+            Sort-Object AvailableFreeSpace -Descending)
+          if ($disks.Count -eq 0) { throw 'No usable fixed disk on the hosted Windows runner' }
+          $buildDisk = $disks[0]
+          $cacheDisk = $buildDisk
+          if ($disks.Count -gt 1 -and $disks[1].AvailableFreeSpace -ge 5GB) {
+            $cacheDisk = $disks[1]
+          }
+          $minimumBuildBytes = if ($cacheDisk.Name -eq $buildDisk.Name) { 12GB } else { 10GB }
+          $buildRoot = Join-Path $buildDisk.Name "cds-${env:GITHUB_RUN_ID}-${env:GITHUB_RUN_ATTEMPT}"
+          $cargoHome = Join-Path $cacheDisk.Name "cds-cargo-${env:GITHUB_RUN_ID}-${env:GITHUB_RUN_ATTEMPT}"
+          $capacity = @{
+            image_os = $env:ImageOS
+            image_version = $env:ImageVersion
+            source = $env:GITHUB_SHA
+            logical_processors = [Environment]::ProcessorCount
+            build_disk = $buildDisk.Name
+            dependency_disk = $cacheDisk.Name
+            minimum_build_free_bytes = $minimumBuildBytes
+            disks = @($disks | ForEach-Object {
+              @{ root = $_.Name; format = $_.DriveFormat; free_bytes = $_.AvailableFreeSpace }
+            })
+          }
+          $capacity | ConvertTo-Json -Depth 4 |
+            Tee-Object -FilePath (Join-Path $evidence 'runner-capacity.json')
+          if ($buildDisk.AvailableFreeSpace -lt $minimumBuildBytes) {
+            throw 'Insufficient measured disk space for the native Windows build'
+          }
+          New-Item -ItemType Directory -Path $buildRoot, $cargoHome | Out-Null
+          "CDS_BUILD_ROOT=$buildRoot" >> $env:GITHUB_ENV
+          "CARGO_HOME=$cargoHome" >> $env:GITHUB_ENV
+      - name: Prepare the recipe's pinned MSVC toolchain
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $pin = (Get-Content native/runtime-overlays.json -Raw | ConvertFrom-Json).build_toolchain
+          $toolchain = "${pin}-x86_64-pc-windows-msvc"
+          rustup toolchain install $toolchain --profile minimal
+          rustup run $toolchain rustc -vV
+      - name: Build the full pinned Windows native package
+        timeout-minutes: 200
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or -not $installation) { throw 'Visual Studio x64 tools were not found' }
+          $dev = Join-Path $installation 'Common7/Tools/VsDevCmd.bat'
+          $entries = & $env:ComSpec /c ('"{0}" -no_logo -arch=x64 -host_arch=x64 >nul && set' -f $dev)
+          if ($LASTEXITCODE -ne 0) { throw 'Visual Studio x64 environment initialization failed' }
+          $toolVariables = @('INCLUDE', 'LIB', 'LIBPATH', 'PATH', 'UCRTVersion', 'UniversalCRTSdkDir',
+            'VCINSTALLDIR', 'VCToolsInstallDir', 'WindowsLibPath', 'WindowsSdkBinPath',
+            'WindowsSdkDir', 'WindowsSDKLibVersion', 'WindowsSDKVersion')
+          foreach ($entry in $entries) {
+            if ($entry -match '^([^=]+)=(.*)$' -and $toolVariables -contains $Matches[1]) {
+              [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
+            }
+          }
+          if (-not $env:VCToolsInstallDir -or -not $env:WindowsSDKVersion) {
+            throw 'Visual Studio did not export its x64 compiler and Windows SDK'
+          }
+          $compiler = (Get-Command cl.exe -CommandType Application).Source
+          $linker = (Get-Command link.exe -CommandType Application).Source
+          $evidence = Join-Path $env:RUNNER_TEMP 'cds-win-shell-evidence'
+          @{
+            compiler = $compiler
+            linker = $linker
+            windows_sdk_version = $env:WindowsSDKVersion
+          } | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $evidence 'msvc.json')
+          try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            python -I -B build_native.py --work "$env:CDS_BUILD_ROOT/work" --output "$env:CDS_BUILD_ROOT/package" --jobs 3 2>&1 |
+              Tee-Object -FilePath (Join-Path $evidence 'build.log')
+            if ($LASTEXITCODE -ne 0) { throw "Native Windows build failed with exit $LASTEXITCODE" }
+          } finally {
+            @([System.IO.DriveInfo]::GetDrives() | Where-Object {
+              $_.DriveType -eq [System.IO.DriveType]::Fixed -and $_.IsReady
+            } | ForEach-Object { @{ root = $_.Name; free_bytes = $_.AvailableFreeSpace } }) |
+              ConvertTo-Json -AsArray | Set-Content -Encoding utf8 (Join-Path $evidence 'runner-capacity-after-build.json')
+          }
+      - name: Verify and package candidate bytes
+        id: package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $evidence = Join-Path $env:RUNNER_TEMP 'cds-win-shell-evidence'
+          $release = Join-Path $env:CDS_BUILD_ROOT 'candidate'
+          $version = python -I -B -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])'
+          $target = 'x86_64-pc-windows-msvc'
+          $filename = "codex-deepseek-native-$version-$target.tar.gz"
+          $archive = Join-Path $release $filename
+          $manifest = Join-Path $release "runtime-$target.json"
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$version/$filename"
+          New-Item -ItemType Directory -Path $release | Out-Null
+          python -I -B package_native.py --package "$env:CDS_BUILD_ROOT/package" --archive $archive --manifest $manifest --url $url
+          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant()
+          "$digest  $filename" | Set-Content -Encoding utf8 (Join-Path $release 'SHA256SUMS')
+          Copy-Item "$env:CDS_BUILD_ROOT/package/build-receipt.json", "$env:CDS_BUILD_ROOT/package/codex-package.json" -Destination $evidence
+      - name: Verify the packaged app-server with an ordinary Windows account
+        timeout-minutes: 20
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $evidence = Join-Path $env:RUNNER_TEMP 'cds-win-shell-evidence'
+          $venv = Join-Path $env:RUNNER_TEMP 'cds-win-shell-venv'
+          python -I -B -m venv $venv
+          $python = Join-Path $venv 'Scripts/python.exe'
+          & $python -I -m pip install --only-binary=:all: --require-hashes -r ci/requirements-test.lock
+          & $python -I -m pip install --no-deps --no-build-isolation .
+          & $python -B ci/verify_windows_session_shell.py --native "$env:CDS_BUILD_ROOT/package/bin/codex.exe" --output (Join-Path $evidence 'windows-session-shell.json')
+      - name: Retain source and compile evidence
+        if: always()
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = Join-Path $env:RUNNER_TEMP 'cds-win-shell-evidence'
+          New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+          $env:GITHUB_SHA | Set-Content -Encoding utf8 (Join-Path $evidence 'source-commit.txt')
+          if (Test-Path 'native/runtime-overlays.json') {
+            Copy-Item 'native/runtime-overlays.json' -Destination $evidence
+          }
+          if ($env:CDS_BUILD_ROOT -and (Test-Path "$env:CDS_BUILD_ROOT/work")) {
+            Get-ChildItem -Path "$env:CDS_BUILD_ROOT/work" -Directory -Filter 'b-*' | ForEach-Object {
+              $checkpoint = Join-Path $evidence $_.Name
+              New-Item -ItemType Directory -Path $checkpoint | Out-Null
+              foreach ($name in @('compile-checkpoint.json', 'combined.patch', 'dependency-metadata.json',
+                  'dependency-metadata-command.json', 'dependency-metadata.stderr')) {
+                $source = Join-Path $_.FullName $name
+                if (Test-Path -LiteralPath $source -PathType Leaf) {
+                  Copy-Item -LiteralPath $source -Destination $checkpoint
+                }
+              }
+            }
+          }
+      - name: Upload source, build, and qualification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-session-shell-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/cds-win-shell-evidence/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload the immutable Windows candidate
+        if: always() && steps.package.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-session-shell-candidate-${{ github.sha }}
+          path: ${{ env.CDS_BUILD_ROOT }}/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

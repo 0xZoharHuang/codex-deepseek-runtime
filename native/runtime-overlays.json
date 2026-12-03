@@ -2038,6 +2038,24 @@
           }
         ]
       }
+    },
+    {
+      "file": "windows-session-powershell-0164.patch",
+      "sha256": "8d9b9a94d9a3e3786ae107ffe9b0e6503769fb453941983fca66a4d25d495c70",
+      "changes_by_target": {
+        "x86_64-pc-windows-msvc": [
+          {
+            "path": "codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs",
+            "before_sha256": "b7fe8fcdac731e3e95b4465a947ba945d03fc8dcd9ce7a472b2185586314ffdb",
+            "after_sha256": "bcf03bfabe06704561de3db103b6cad3684957842cb1836daf2817244809fe60"
+          },
+          {
+            "path": "codex-rs/core/src/tools/spec_plan.rs",
+            "before_sha256": "b34a1c87256666b67fd0198270d1ff4939accbe5028e2eb32bff4c30070ad562",
+            "after_sha256": "9d49606ba8053a630e0b867b9c85a865d120e7ac55a03c873a99c6b825857805"
+          }
+        ]
+      }
     }
   ]
 }
