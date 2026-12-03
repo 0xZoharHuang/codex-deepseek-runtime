@@ -2041,13 +2041,13 @@
     },
     {
       "file": "windows-session-powershell-0164.patch",
-      "sha256": "5a3476bd68d573c5128ccc969943ef64d8d480bf32b5bdcb0f7ba802a3ec3ea0",
+      "sha256": "0ec7c409ff3d44289e3957d3974613429c1a7320e8daa4d1ea36413a1f62f257",
       "changes_by_target": {
         "x86_64-pc-windows-msvc": [
           {
             "path": "codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs",
             "before_sha256": "b7fe8fcdac731e3e95b4465a947ba945d03fc8dcd9ce7a472b2185586314ffdb",
-            "after_sha256": "18a1aeb50041b3a01f7f22a93a118b6cb5df916651c67466cf55289c2fed1e32"
+            "after_sha256": "dfad0b179f496fc5ead78f19fc4c8a93d2c7ffa22f93952e25fcaae4391355da"
           },
           {
             "path": "codex-rs/core/src/tools/spec_plan.rs",

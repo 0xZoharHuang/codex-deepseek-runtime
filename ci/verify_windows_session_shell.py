@@ -35,6 +35,8 @@ from verify_windows_exec_server_identity import (
 FIXTURE_KEY = 'SYNTHETIC_WINDOWS_SESSION_SHELL'
 ENVIRONMENT = 'fixture-windows-session-shell'
 PROMPT = 'CDS_WINDOWS_SESSION_SHELL_'
+REJECTED_PERMISSIONS = {'escalated': {'sandbox_permissions': 'require_escalated'},
+                        'malformed_permissions': {'additional_permissions': 'unsupported'}}
 FINISHED = 'CDS_WINDOWS_SESSION_SHELL_DONE'
 OUTPUT_PROOF = re.compile(r'(?m)^CDS_PS_PROOF=([A-Za-z0-9+/=]+)\r?$')
 PROPERTIES = {'cmd', 'workdir', 'yield_time_ms', 'max_output_tokens'}
@@ -90,6 +92,7 @@ class ModelFixture:
         self.input_file.write_text(self.literal_text, encoding='ascii')
         self.cases = {'default': None, 'foreign': 'bash', 'cmd': 'cmd.exe',
                       'alias': Path(expected_shell).stem.swapcase(), 'cold': None,
+                      'stale_prefix': None, **dict.fromkeys(REJECTED_PERMISSIONS),
                       'local_default': None, 'local_foreign': 'bash', 'local_cmd': 'cmd.exe'}
         if expected_shell == 'pwsh.exe':
             self.cases['other_powershell'] = 'PowerShell'
@@ -113,7 +116,7 @@ class ModelFixture:
 
     def reply(self, request, payload):
         self.calls += 1
-        require(self.calls <= 30, 'Bounded model fixture received too many requests')
+        require(self.calls <= 40, 'Bounded model fixture received too many requests')
         require(request.headers.get('Authorization') == 'Bearer ' + FIXTURE_KEY,
                 'The bundled gateway did not send the synthetic upstream credential')
         history = payload['input']
@@ -172,7 +175,7 @@ class ModelFixture:
         if case in SCHEMA_POLICIES:
             return web.Response(text=events(text=FINISHED), content_type='text/event-stream')
         requested_shell = self.cases.get(case)
-        if requested_shell is None or case == 'alias':
+        if (requested_shell is None or case == 'alias') and case not in REJECTED_PERMISSIONS:
             command = session_script(self.input_file)
         else:
             target = self.side_effect(case)
@@ -184,6 +187,10 @@ class ModelFixture:
                      'yield_time_ms': 10_000, 'max_output_tokens': 1500}
         if requested_shell is not None:
             arguments['shell'] = requested_shell
+        if case in {'stale_prefix', 'foreign'}:
+            arguments.update(prefix_rule='legacy string', justification='retired hint',
+                             sandbox_permissions='use_default')
+        arguments.update(REJECTED_PERMISSIONS.get(case, {}))
         if case == 'migration_seed':
             arguments.update(shell=Path(self.expected_shell).stem, login=False, sandbox_permissions='use_default')
         call = {'type': 'function_call', 'name': tool['name'], 'id': f'fc_{case}', 'call_id': call_id,
@@ -304,6 +311,13 @@ def verify_turn(model, expected_sid, case, turn_id, notifications, remote):
                if e['method'] in {'item/started', 'item/completed'}
                and e['params']['item']['type'] == 'commandExecution']
     result = {'turn_id': turn_id, 'schema': model.inventory[case], 'tool_output_returned': True}
+    if case in REJECTED_PERMISSIONS:
+        require(not actions and not model.side_effect(case).exists(),
+                'A rejected permission change executed a command')
+        require('does not allow per-command permission changes' in output,
+                'The legacy permission change did not receive a policy error')
+        return {**result, 'rejected_permission_change': True, 'command_events': 0,
+                'side_effect_absent': True}
     if model.cases.get(case) is not None and case != 'alias':
         require(not actions and not model.side_effect(case).exists(),
                 f'A command was executed after rejecting the shell in {case}')

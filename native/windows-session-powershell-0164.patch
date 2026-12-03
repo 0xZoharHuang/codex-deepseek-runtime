@@ -1,15 +1,14 @@
 --- a/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs
 +++ b/codex-rs/core/src/tools/handlers/unified_exec/exec_command.rs
-@@ -6,6 +6,8 @@
+@@ -6,6 +6,7 @@
  use crate::exec_policy::prompt_is_rejected_by_policy;
  use crate::function_tool::FunctionCallError;
  use crate::maybe_emit_implicit_skill_invocation;
-+use crate::sandboxing::SandboxPermissions;
 +use crate::shell::ShellType;
  use crate::tools::context::ExecCommandToolOutput;
  use crate::tools::context::ToolInvocation;
  use crate::tools::context::ToolPayload;
-@@ -34,6 +36,8 @@
+@@ -34,6 +35,8 @@
  use codex_features::Feature;
  use codex_otel::SessionTelemetry;
  use codex_otel::TOOL_CALL_UNIFIED_EXEC_METRIC;
@@ -18,7 +17,16 @@
  use codex_sandboxing::SandboxManager;
  use codex_sandboxing::SandboxType;
  use codex_sandboxing::SandboxablePreference;
-@@ -55,12 +59,22 @@
+@@ -44,6 +47,8 @@
+ use codex_utils_output_truncation::approx_token_count;
+ use codex_utils_path_uri::PathConvention;
+ use codex_utils_string::truncate_middle_chars;
++use serde::de::IgnoredAny;
++use serde_json::Value;
+ 
+ use super::super::shell_spec::CommandToolOptions;
+ use super::super::shell_spec::create_exec_command_tool_with_environment_id;
+@@ -55,12 +60,50 @@
  // A byte limit is a conservative hard token bound even for byte-fallback tokenizers.
  const EXEC_COMMAND_REJECTION_MAX_BYTES: usize = 900;
  
@@ -28,6 +36,34 @@
 +            .into_iter()
 +            .flatten()
 +            .any(|name| requested.eq_ignore_ascii_case(&name.to_string_lossy()))
++}
++
++// These legacy properties cannot affect the command under a constrained policy.
++#[derive(serde::Deserialize)]
++struct ExecCommandWithoutApproval {
++    #[serde(flatten)]
++    command: ExecCommandArgs,
++    sandbox_permissions: Option<Value>,
++    additional_permissions: Option<IgnoredAny>,
++    #[serde(rename = "justification")]
++    _justification: Option<IgnoredAny>,
++    #[serde(rename = "prefix_rule")]
++    _prefix_rule: Option<IgnoredAny>,
++}
++
++impl ExecCommandWithoutApproval {
++    fn into_command(self) -> Result<ExecCommandArgs, FunctionCallError> {
++        if self
++            .sandbox_permissions
++            .is_some_and(|value| value.as_str() != Some("use_default"))
++            || self.additional_permissions.is_some()
++        {
++            return Err(FunctionCallError::RespondToModel(
++                "This session does not allow per-command permission changes; omit sandbox_permissions and additional_permissions.".to_string(),
++            ));
++        }
++        Ok(self.command)
++    }
 +}
 +
  #[derive(Clone, Copy)]
@@ -41,7 +77,7 @@
  }
  
  #[derive(Clone, Copy)]
-@@ -83,6 +97,8 @@
+@@ -83,6 +126,8 @@
                  exec_permission_approvals_enabled: false,
                  include_environment_id: false,
                  include_windows_shell_guidance: cfg!(windows),
@@ -50,7 +86,7 @@
              },
          }
      }
-@@ -121,13 +137,28 @@
+@@ -121,13 +166,28 @@
              ExecCommandLifetime::Interactive => spec,
              ExecCommandLifetime::OneShot => one_shot_exec_command_spec(spec),
          };
@@ -86,35 +122,39 @@
          }
          spec
      }
-@@ -237,6 +268,27 @@
-                 "TTY execution is disabled by config; omit `tty` or set it to false.".to_string(),
-             ));
-         }
-+        if self.options.cds_windows_session_shell
+@@ -221,16 +281,21 @@
+                 )));
+             }
+         };
+-        let mut args: ExecCommandArgs = match native_cwd.as_ref() {
+-            Some(native_cwd) => {
+-                // The base path only resolves paths nested in the permissions config types.
+-                parse_arguments_with_base_path(&arguments, native_cwd)?
+-            }
+-            None => {
+-                // Foreign executor cwd values cannot seed this host's AbsolutePathBufGuard.
+-                // Sandbox intent and URI-native roots are still sent to the executor.
+-                parse_arguments(&arguments)?
+-            }
++        let constrained_approvals = self.options.cds_windows_session_shell
 +            && (context.step_context.settings.approval_policy() == AskForApproval::Never
 +                || matches!(
 +                    turn_environment.permission_profile(),
 +                    PermissionProfile::External { .. }
-+                ))
-+        {
-+            if args
-+                .sandbox_permissions
-+                .is_some_and(|value| value != SandboxPermissions::UseDefault)
-+                || args.additional_permissions.is_some()
-+            {
-+                return Err(FunctionCallError::RespondToModel(
-+                    "This session does not allow per-command permission changes; omit sandbox_permissions and additional_permissions.".to_string(),
 +                ));
-+            }
-+            // A formerly valid default marker carries no change in permission intent.
-+            args.sandbox_permissions = None;
-+            args.justification = None;
-+            args.prefix_rule = None;
-+        }
-         let sandbox_permissions =
-             resolve_sandbox_permissions(args.sandbox_permissions, args.justification.as_deref())?;
-         let hook_command = args.cmd.clone();
-@@ -256,6 +308,40 @@
++        let mut args: ExecCommandArgs = if constrained_approvals {
++            parse_arguments::<ExecCommandWithoutApproval>(&arguments)?.into_command()?
++        } else if let Some(native_cwd) = native_cwd.as_ref() {
++            // The base path only resolves paths nested in the permissions config types.
++            parse_arguments_with_base_path(&arguments, native_cwd)?
++        } else {
++            // Foreign executor cwd values cannot seed this host's AbsolutePathBufGuard.
++            // Sandbox intent and URI-native roots are still sent to the executor.
++            parse_arguments(&arguments)?
+         };
+         if args.tty && !session.features().enabled(Feature::UnifiedExecTty) {
+             return Err(FunctionCallError::RespondToModel(
+@@ -256,6 +321,40 @@
              .clone()
              .map(Arc::new)
              .unwrap_or_else(|| session.user_shell());

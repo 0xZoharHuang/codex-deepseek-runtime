@@ -13,7 +13,9 @@ P41 = "windows-plugin-git-atomic-complete-0164.patch"
 
 
 def test_p41_is_a_windows_only_extension_of_the_exact_p40_recipe():
-    current = build.runtime_recipe()
+    recipe = build.runtime_recipe()
+    index = next(index for index, item in enumerate(recipe["overlays"]) if item["file"] == P41)
+    current = {**recipe, "overlays": recipe["overlays"][:index+1]}
     previous = {**current, "overlays": current["overlays"][:-1]}
     previous_bytes = (json.dumps(previous, indent=2) + "\n").encode("utf-8")
     assert hashlib.sha256(previous_bytes).hexdigest() == "49305fd55484e9d724b1fda10a81f459c98f3b094eb052e27cdbae4d7c02518e"
@@ -38,12 +40,13 @@ def test_p41_is_a_windows_only_extension_of_the_exact_p40_recipe():
 @pytest.mark.parametrize("drift", ["omitted", "reordered", "retargeted"])
 def test_p41_rejects_omission_order_or_nonwindows_target(tmp_path, monkeypatch, drift):
     recipe = copy.deepcopy(build.runtime_recipe())
+    index = next(index for index, item in enumerate(recipe["overlays"]) if item["file"] == P41)
     if drift == "omitted":
-        recipe["overlays"].pop()
+        recipe["overlays"].pop(index)
     elif drift == "reordered":
-        recipe["overlays"][-2:] = reversed(recipe["overlays"][-2:])
+        recipe["overlays"][index-1:index+1] = reversed(recipe["overlays"][index-1:index+1])
     else:
-        targets = recipe["overlays"][-1]["changes_by_target"]
+        targets = recipe["overlays"][index]["changes_by_target"]
         targets["x86_64-unknown-linux-gnu"] = targets[WIN]
     (tmp_path / "native").mkdir()
     (tmp_path / "native/runtime-overlays.json").write_text(json.dumps(recipe), encoding="utf-8")
