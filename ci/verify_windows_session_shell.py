@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import sys
 from urllib.parse import unquote, urlsplit
@@ -62,16 +63,22 @@ def get_text(parts):
 
 
 def session_script(fixture):
-    # Read back this OS process, rather than treating the UI's display string as argv.
+    # Managed argv[0] can point to the entry assembly instead of the executable.
     return (
         "$ErrorActionPreference='Stop'; "
         "$p=[Diagnostics.Process]::GetCurrentProcess(); "
         "$a=[Environment]::GetCommandLineArgs(); "
         "$u=[Security.Principal.WindowsIdentity]::GetCurrent(); "
+        "$line=$null; $queryError=$null; "
+        "try { $line=(CimCmdlets\\Get-CimInstance -ClassName Win32_Process "
+        "-Filter ('ProcessId='+$PID) -OperationTimeoutSec 8 -ErrorAction Stop).CommandLine } "
+        "catch { $queryError=$_.Exception.GetType().Name }; "
         "$record=[pscustomobject]@{"
-        "argv0=[IO.Path]::GetFileName($a[0]);"
+        "managed_argv0=[IO.Path]::GetFileName($a[0]);"
+        "managed_options=@($a | Select-Object -Skip 1 | Where-Object {$_ -match '^[-/][a-zA-Z][a-zA-Z0-9-]{0,31}$'});"
+        "command_line=$line;"
+        "command_line_query_error=$queryError;"
         "image=[IO.Path]::GetFileName($p.MainModule.FileName);"
-        "has_command_arg=($a -contains '-Command');"
         "sid=$u.User.Value;"
         "administrator=($u.Groups.Value -contains 'S-1-5-32-544');"
         "ordinary_user=($u.Groups.Value -contains 'S-1-5-32-545');"
@@ -81,6 +88,22 @@ def session_script(fixture):
         "$json=$record|ConvertTo-Json -Compress; "
         "[Console]::WriteLine('CDS_PS_PROOF='+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json)))"
     )
+
+
+def windows_argv(command_line):
+    shell = C.WinDLL('shell32', use_last_error=True)
+    shell.CommandLineToArgvW.argtypes = (W.LPCWSTR, C.POINTER(C.c_int))
+    shell.CommandLineToArgvW.restype = C.POINTER(W.LPWSTR)
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    kernel.LocalFree.argtypes = (C.c_void_p,)
+    kernel.LocalFree.restype = C.c_void_p
+    count = C.c_int()
+    argv = shell.CommandLineToArgvW(command_line, C.byref(count))
+    require(bool(argv), 'Windows could not parse the owned process command line')
+    try:
+        return [argv[index] for index in range(count.value)]
+    finally:
+        kernel.LocalFree(C.cast(argv, C.c_void_p))
 
 
 class ModelFixture:
@@ -184,7 +207,7 @@ class ModelFixture:
             require(not any(char in str(target) for char in '"%\r\n'), 'Invalid fixture path')
             command = f'echo unexpected > "{target}"'
         arguments = {'cmd': command, 'workdir': str(self.workspace),
-                     'yield_time_ms': 10_000, 'max_output_tokens': 1500}
+                     'yield_time_ms': 10_000, 'max_output_tokens': 5000}
         if requested_shell is not None:
             arguments['shell'] = requested_shell
         if case in {'stale_prefix', 'foreign'}:
@@ -302,46 +325,66 @@ async def app_server(native, home, workspace, port):
     require(process.returncode == 0, 'Native app-server did not exit normally')
 
 
-def verify_turn(model, expected_sid, case, turn_id, notifications, remote):
+def verify_turn(result, model, expected_sid, case, turn_id, notifications, remote):
     output = model.outputs.get(case)
-    require(isinstance(output, str), f'Model never received native tool output for {case}')
-    require('failed to parse function arguments' not in output.lower(),
-            'Native handler returned a generic tool argument parse failure')
     actions = [e['params']['item'] for e in notifications
                if e['method'] in {'item/started', 'item/completed'}
                and e['params']['item']['type'] == 'commandExecution']
-    result = {'turn_id': turn_id, 'schema': model.inventory[case], 'tool_output_returned': True}
+    result.update(turn_id=turn_id, schema=model.inventory[case],
+                  tool_output_returned=isinstance(output, str), command_events=len(actions))
+    require(result['tool_output_returned'], f'Model never received native tool output for {case}')
+    result['generic_argument_parse_failure'] = 'failed to parse function arguments' in output.lower()
+    require(not result['generic_argument_parse_failure'],
+            'Native handler returned a generic tool argument parse failure')
     if case in REJECTED_PERMISSIONS:
         require(not actions and not model.side_effect(case).exists(),
                 'A rejected permission change executed a command')
         require('does not allow per-command permission changes' in output,
                 'The legacy permission change did not receive a policy error')
-        return {**result, 'rejected_permission_change': True, 'command_events': 0,
-                'side_effect_absent': True}
+        result.update(rejected_permission_change=True, side_effect_absent=True)
+        return
     if model.cases.get(case) is not None and case != 'alias':
         require(not actions and not model.side_effect(case).exists(),
                 f'A command was executed after rejecting the shell in {case}')
         for phrase in ('exec_command uses the session PowerShell', 'omit shell', model.expected_shell):
             require(phrase.casefold() in output.casefold(), f'Shell rejection for {case} was not actionable')
-        return {**result, 'unsupported_shell': model.cases[case],
-                'actionable_rejection': True, 'command_events': 0, 'side_effect_absent': True}
+        result.update(unsupported_shell=model.cases[case], actionable_rejection=True, side_effect_absent=True)
+        return
 
     start = [e['params']['item'] for e in notifications if e['method'] == 'item/started'
              and e['params']['item']['type'] == 'commandExecution']
     end = [e['params']['item'] for e in notifications if e['method'] == 'item/completed'
            and e['params']['item']['type'] == 'commandExecution']
+    result.update(command_started=len(start), command_completed=len(end))
     require(len(start) == len(end) == 1 and start[0]['id'] == end[0]['id'],
             f'Expected one matched native command lifecycle for {case}')
     item = end[0]
+    planned = [Path(shlex.split(action['command'])[0]).name for action in actions]
+    result.update(native_item_id=item['id'], exit_code=item.get('exitCode'), native_event_argv0=planned)
     require(item.get('status') == 'completed' and item.get('exitCode') == 0,
             f'Native PowerShell command did not complete successfully for {case}')
-    require(all(re.match(r'^\s*"?([^"\r\n]*?[\\/])?cmd\.exe(?=["\s]|$)', a['command'], re.I) is None
-                for a in actions), 'Native command observation showed CMD')
     match = OUTPUT_PROOF.search(output)
+    result['powershell_proof_returned'] = bool(match)
     require(match is not None, f'Native PowerShell emitted no process proof in {case}')
     proof = json.loads(base64.b64decode(match[1], validate=True))
-    require(proof['argv0'].casefold() == proof['image'].casefold() == model.expected_shell
-            and proof['has_command_arg'], 'The actual executable and argv did not identify session PowerShell')
+    command_line = proof.get('command_line')
+    result.update(
+        process_image=proof.get('image'), edition=proof.get('edition'),
+        managed_argv0=proof.get('managed_argv0'), managed_options=proof.get('managed_options'),
+        command_line_query_error=proof.get('command_line_query_error'),
+        os_command_line_available=bool(command_line), windows_identity_matches=proof.get('sid') == expected_sid,
+        ordinary_group=proof.get('ordinary_user'), administrator_group=proof.get('administrator'),
+        powershell_literal_path_read=proof.get('file') == model.literal_text,
+    )
+    require(isinstance(command_line, str) and 0 < len(command_line) <= 16384,
+            'The owned PowerShell process did not report its operating-system command line')
+    argv = windows_argv(command_line)
+    require(len(argv) > 1, 'The operating-system command line did not contain a command argument')
+    result.update(actual_argv0=Path(argv[0]).name,
+                  os_options=[arg for arg in argv[1:] if re.fullmatch(r'[-/][a-zA-Z][a-zA-Z0-9-]{0,31}', arg)])
+    require(all(value.casefold() == model.expected_shell for value in planned)
+            and result['actual_argv0'].casefold() == proof['image'].casefold() == model.expected_shell,
+            'The native request, operating-system argv and process image did not agree on session PowerShell')
     expected_edition = 'Core' if model.expected_shell == 'pwsh.exe' else 'Desktop'
     require(proof['sid'] == expected_sid, 'PowerShell executed with the wrong Windows user token')
     if remote:
@@ -349,9 +392,7 @@ def verify_turn(model, expected_sid, case, turn_id, notifications, remote):
                 'PowerShell did not execute with the disposable ordinary Windows user token')
     require(proof['edition'] == expected_edition and proof['file'] == model.literal_text,
             'Session shell did not execute PowerShell syntax and preserve the literal quoted path')
-    return {**result, 'actual_argv0': proof['argv0'], 'process_image': proof['image'],
-            'edition': proof['edition'], 'native_item_id': item['id'], 'exit_code': item['exitCode'],
-            'ordinary_windows_token': remote, 'powershell_literal_path_read': True}
+    result['ordinary_windows_token'] = remote
 
 
 async def qualify(native, previous_native, helper, root, workspace, url, token, expected_sid, controller_sid, report):
@@ -396,7 +437,8 @@ async def qualify(native, previous_native, helper, root, workspace, url, token, 
                                                  'command_events': 0}
                     else:
                         sid = expected_sid if remote else controller_sid
-                        report['cases'][case] = verify_turn(model, sid, case, turn, events, remote)
+                        report['cases'][case] = {}
+                        verify_turn(report['cases'][case], model, sid, case, turn, events, remote)
 
                 if previous_native is not None:
                     async with app_server(previous_native, home, workspace, gateway.port) as peer:
