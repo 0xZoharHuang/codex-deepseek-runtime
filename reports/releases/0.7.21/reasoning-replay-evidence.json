@@ -240,5 +240,17 @@
     "provider_idle_retirement": true,
     "native_sha256": "4145a341fc49b6d6fa7b7c77871b983b6b36c6efeb21f718eb11ab1a5c75b681",
     "owned_provider_retired": true
+  },
+  "regression": {
+    "windows_hosted": {
+      "run": 47770098255,
+      "passed": 157,
+      "skipped": 0
+    },
+    "macos_local": {
+      "passed": 3828,
+      "skipped": 70
+    },
+    "linux_macos_installed_run": 47770103769
   }
 }

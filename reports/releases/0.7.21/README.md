@@ -7,7 +7,7 @@
 - 模型鉴权继续走现有 OpenRouter 凭据。把获授权的官方 DeepSeek Platform key 作为 `DEEPSEEK_API_KEY` 注入 CDS 启动进程，用于独立网页工具。两份凭据各发往各自固定服务。
 - 让该 home 里的旧原生进程自然退出，再按发行清单独立安装本版并切换入口。使用 `codex-deepseek runtime status` 核对 `web_search_backend` 为 `deepseek-standalone`。已有任务继续沿用原 CDS home 与 UUID。CDS 只在自己 profile 的配置里合并 `features.standalone_web_search` 这一个字段，保留其他功能设置。
 - 只配置 OpenRouter 凭据的旧安装继续显示 `openrouter-hosted`，保留原有搜索行为。该模式仍受 OpenRouter 托管搜索清空回传推理的限制。官方 Alpha Search 的失败会通过原生工具回执报告。
-- Windows 沿用 v0.7.19 已发布的 P42 原生包，SHA-256 为 `3f31b94d59eba95e609b5e08eb31767237d50eccb10eae90eea8d4aeb6577b3d`。Linux 和 macOS 沿用已有 P35 归档。 [Windows 原生包](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.7.19/codex-deepseek-native-0.7.19-x86_64-pc-windows-msvc.tar.gz)
+- 源码归档的 `install.py source_identity` 为 `c4bec396084c9651e3e7`。Windows 沿用 v0.7.19 已发布的 P42 原生包，SHA-256 为 `3f31b94d59eba95e609b5e08eb31767237d50eccb10eae90eea8d4aeb6577b3d`。Linux 和 macOS 沿用已有 P35 归档。 [Windows 原生包](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.7.19/codex-deepseek-native-0.7.19-x86_64-pc-windows-msvc.tar.gz)
 
 ## 原始原因与验收
 
@@ -23,3 +23,5 @@
 旧托管搜索历史另做了独立对照。使用真实完成的旧搜索结果及原有推理项做输入，新的请求仍将后续推理回传给同一官方模型，并通过暗号复述。
 
 本次验证的独立网页操作是搜索、打开网址和页内查找。官方 Alpha Search 对所测直接 `click` 请求返回空结果。需要跟随链接时，继续使用 CDS 自带浏览器的 `open`／`click` 工具。
+
+独立 Windows 安装与定向回归 157 项通过。本地完整回归 3828 项通过，70 项按平台和运行环境跳过。Windows、Linux 和 macOS 使用既有原生构建配方。 [Windows 定向验收](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/47770098255) · [Linux 和 macOS 安装验收](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/47770103769)
