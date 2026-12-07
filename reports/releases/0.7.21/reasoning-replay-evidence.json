@@ -196,5 +196,49 @@
         }
       ]
     }
+  },
+  "installed_candidate_probe": {
+    "passed": true,
+    "source_id": "c4bec396084c9651e3e7",
+    "wrapper_policy_web_backend": "deepseek-standalone",
+    "native_policy_credential_free": true,
+    "native_profile_feature_siblings_preserved": true,
+    "model_route": "deepseek / official_default",
+    "model_requests": 7,
+    "alpha_requests": 4,
+    "actions": [
+      {
+        "action": "search",
+        "has_result": true,
+        "query_present": true,
+        "result_count": 1
+      },
+      {
+        "action": "openPage",
+        "has_result": true,
+        "query_present": true,
+        "result_count": 1
+      },
+      {
+        "action": "findInPage",
+        "has_result": true,
+        "query_present": true,
+        "result_count": 1
+      }
+    ],
+    "cold_actions": [
+      {
+        "action": "findInPage",
+        "has_result": true,
+        "query_present": true,
+        "result_count": 1
+      }
+    ],
+    "original_uuid_preserved": true,
+    "reasoning_only_canary_recalled_exactly": true,
+    "blank_client_callbacks": 1,
+    "provider_idle_retirement": true,
+    "native_sha256": "4145a341fc49b6d6fa7b7c77871b983b6b36c6efeb21f718eb11ab1a5c75b681",
+    "owned_provider_retired": true
   }
 }

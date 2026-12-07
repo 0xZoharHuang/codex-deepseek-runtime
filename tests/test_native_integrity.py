@@ -143,7 +143,7 @@ def isolated_run(native_package,monkeypatch):
     monkeypatch.setattr(cli,'doctor',doctor)
     monkeypatch.setattr(cli,'identity',lambda pid:'fixture-identity')
     monkeypatch.setattr(cli,'install_signals',lambda loop,handlers:lambda:None)
-    monkeypatch.setattr('codex_deepseek.web_config.ensure_browser',lambda home:None)
+    monkeypatch.setattr('codex_deepseek.web_config.ensure_browser',lambda home, **options:None)
     monkeypatch.setattr(cli.asyncio,'create_subprocess_exec',launch)
     return SimpleNamespace(binary=binary,checked=checked,consumers=consumers,launches=launches,stores=stores)
 

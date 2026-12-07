@@ -59,7 +59,6 @@ def test_file_or_hardlink_cannot_be_a_native_runtime_home(tmp_path):
 @pytest.mark.parametrize('layout',['same','ancestor','normal'])
 async def test_cli_constructs_home_before_an_overlapping_data_container(tmp_path,monkeypatch,layout,assert_private):
     import codex_deepseek.cli as cli
-    import codex_deepseek.web_config as web_config
     base=tmp_path/'selected'
     home=base if layout!='normal' else base/'profile'
     root=base if layout!='ancestor' else base/'container'
@@ -67,11 +66,12 @@ async def test_cli_constructs_home_before_an_overlapping_data_container(tmp_path
     monkeypatch.setenv('CODEX_DEEPSEEK_HOME',str(home))
     monkeypatch.delenv('CODEX_DEEPSEEK_TRACE_DIR',raising=False)
     class Initialized(Exception):pass
-    def initialized(actual):
-        assert actual==home.resolve()
+    def initialized():
+        assert home.resolve().is_dir()
+        assert root.resolve().is_dir()
         raise Initialized()
-    # Stop at the first post-construction consumer: no native/model/service run.
-    monkeypatch.setattr(web_config,'ensure_browser',initialized)
+    # Stop once startup verifies the binary, before starting the provider service.
+    monkeypatch.setattr(cli,'native',initialized)
     with pytest.raises(Initialized):await cli.run(['runtime','status'])
     assert root.is_dir()
     for path in (home,home/'cache'):
