@@ -25,6 +25,7 @@ from .processes import identity,matches,terminate
 from .state import SERVICE_CLIENT_PREFIX
 from .bootstrap import module_command, module_environment
 from . import provider_config
+from .credentials import search_credential
 
 # Windows can cold-load both supervisor and worker from a newly installed
 # environment. Keep the outer deadline longer than the worker's handshake;
@@ -44,6 +45,7 @@ def code_id(catalog,native_binary=None,home=None,provider_snapshot=None):
         image_config=Path(home)/'provider-state/image-transport.json'
         digest.update(b'image-transport-config\0'+(image_config.read_bytes() if image_config.exists() else b'disabled'))
     digest.update(b'credential-environment\0'+hashlib.sha256(os.environ.get('OPENROUTER_API_KEY','').strip().encode()).digest())
+    digest.update(b'search-credential-environment\0'+hashlib.sha256((search_credential() or '').encode()).digest())
     from .opaque_replay import IDENTITY_ENV
     digest.update(b'replay-identity-environment\0'+hashlib.sha256(os.environ.get(IDENTITY_ENV, '').encode()).digest())
     for key in ['CODEX_CA_CERTIFICATE','SSL_CERT_FILE','SSL_CERT_DIR','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','NO_PROXY',
@@ -142,6 +144,7 @@ def healthy(value):
                 health=json.load(response)
                 return (health.get('provider')==value.get('ordinary_default_provider')
                         and health.get('provider_config_sha256')==value['provider_config_sha256']
+                        and health.get('standalone_web_search',False) is value.get('standalone_web_search',False)
                         and health.get('peer_hosted_provider',provider_config.PEER_HOSTED_PROVIDER)==value.get('peer_hosted_provider',provider_config.PEER_HOSTED_PROVIDER))
             return True
     except (OSError,ValueError):return False
@@ -262,7 +265,7 @@ async def worker(home,catalog,fd):
                 return json.loads((Path(home)/'provider-state/trace.json').read_text(encoding='utf-8')).get('directory')
             except FileNotFoundError:
                 return None
-        async with Gateway(credential,value['token'],store,json.loads(Path(catalog).read_text(encoding='utf-8')),listen_socket=sock,trace_source=trace_source,native_http_binary=executable(Path(value['native_binary']).parent,'codex-http-transport') if value.get('native_binary') else None,external_port=value['port'] if WINDOWS else None,ordinary_default_provider=provider_snapshot['ordinary_default_provider'],peer_hosted_provider=provider_snapshot.get('peer_hosted_provider'),ordinary_fallback_provider=provider_snapshot.get('ordinary_fallback_provider'),provider_config_sha256=value['provider_config_sha256']) as gateway:
+        async with Gateway(credential,value['token'],store,json.loads(Path(catalog).read_text(encoding='utf-8')),listen_socket=sock,trace_source=trace_source,native_http_binary=executable(Path(value['native_binary']).parent,'codex-http-transport') if value.get('native_binary') else None,external_port=value['port'] if WINDOWS else None,ordinary_default_provider=provider_snapshot['ordinary_default_provider'],peer_hosted_provider=provider_snapshot.get('peer_hosted_provider'),ordinary_fallback_provider=provider_snapshot.get('ordinary_fallback_provider'),provider_config_sha256=value['provider_config_sha256'],search_key=search_credential()) as gateway:
             if WINDOWS:
                 from .windows_sockets import Receiver
                 receiver=Receiver(gateway,stopped);receiver.start()
@@ -339,6 +342,7 @@ def _supervise(home,catalog,native_binary,provider_snapshot=None):
            'token':previous.get('token') or secrets.token_urlsafe(48),'code_id':code_id(catalog,native_binary,home,provider_snapshot),'native_binary':str(native_binary) if native_binary else None,
            'environment':sys.prefix,'started':time.time(),'worker_pid':None,'worker_birth':None,'restarts':0,
            'provider_config':provider_snapshot,'provider_config_sha256':provider_config.digest(provider_snapshot),
+           'standalone_web_search':search_credential() is not None,
            'ordinary_default_provider':provider_snapshot['ordinary_default_provider']}
     if 'peer_hosted_provider' in provider_snapshot:value['peer_hosted_provider']=provider_snapshot['peer_hosted_provider']
     if 'ordinary_fallback_provider' in provider_snapshot:value['ordinary_fallback_provider']=provider_snapshot['ordinary_fallback_provider']

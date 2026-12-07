@@ -7,6 +7,14 @@ import subprocess
 import sys
 
 SERVICE='ai.codex.deepseek.openrouter'
+DEEPSEEK_SEARCH_KEY='DEEPSEEK_API_KEY'
+
+
+def search_credential():
+    value=os.environ.get(DEEPSEEK_SEARCH_KEY,'').strip()
+    if value and (not value.startswith('sk-') or value.startswith('sk-or-') or any(c.isspace() for c in value)):
+        raise ValueError('Native web search requires a DeepSeek Platform API key in DEEPSEEK_API_KEY')
+    return value or None
 
 
 def _windows_api():

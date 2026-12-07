@@ -53,3 +53,18 @@ def test_mixed_existing_line_endings_are_not_globally_normalized(tmp_path, monke
     monkeypatch.setattr(sys, 'executable', 'new-python')
     web_config.ensure_browser(tmp_path)
     assert path.read_bytes().startswith(prefix)
+
+def test_standalone_search_merges_one_leaf_and_preserves_other_feature_controls(tmp_path):
+    import tomllib
+
+    config = tmp_path / 'config.toml'
+    config.write_bytes(b'[features]\r\nmemories = false # user choice\r\ncode_mode = true\r\n')
+    web_config.ensure_browser(tmp_path, standalone_web_search=True)
+    raw = config.read_bytes()
+    assert b'memories = false # user choice\r\n' in raw
+    assert b'code_mode = true\r\n' in raw
+    assert tomllib.loads(raw.decode())['features'] == {
+        'memories': False, 'code_mode': True, 'standalone_web_search': True
+    }
+    web_config.ensure_browser(tmp_path, standalone_web_search=True)
+    assert config.read_bytes() == raw

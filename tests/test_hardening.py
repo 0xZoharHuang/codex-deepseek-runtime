@@ -91,7 +91,11 @@ cli.data_root=lambda:Path({str(tmp_path)!r})
 cli.native=lambda:Path({(sys._base_executable if os.name=='nt' else sys.executable)!r})
 cli.native_arguments=lambda arguments,port: (['-I','-X','utf8','-c',{body!r}],False)
 cli.catalog=lambda:{{'models':[]}}
-cli.ProviderService=lambda *args,**kwargs:cli.Gateway('FAKE','LOCAL',None,{{}})
+def local_provider(*args,**kwargs):
+ service=cli.Gateway('FAKE','LOCAL',None,{{}})
+ service.metadata={{'standalone_web_search':False}}
+ return service
+cli.ProviderService=local_provider
 asyncio.run(cli.run(['app-server']))
 '''
     process=subprocess.Popen(wrapper_command(code),env=module_environment(),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
@@ -129,7 +133,11 @@ cli.data_root=lambda:Path({str(tmp_path)!r})
 cli.native=lambda:Path({(sys._base_executable if os.name=='nt' else sys.executable)!r})
 cli.native_arguments=lambda arguments,port: (['-I','-X','utf8','-c',{body!r}],False)
 cli.catalog=lambda:{{'models':[]}}
-cli.ProviderService=lambda *args,**kwargs:cli.Gateway('FAKE','LOCAL',None,{{}})
+def local_provider(*args,**kwargs):
+ service=cli.Gateway('FAKE','LOCAL',None,{{}})
+ service.metadata={{'standalone_web_search':False}}
+ return service
+cli.ProviderService=local_provider
 asyncio.run(cli.run(['exec','test']))
 '''
     wrapper=subprocess.Popen(wrapper_command(code),env=module_environment(),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)

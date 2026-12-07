@@ -1,4 +1,4 @@
-"""Install only the distribution-owned browser MCP stanza in the isolated home."""
+"""Configure the distribution-owned browser and native search in its isolated home."""
 from .platforms import file_lock, private_fd, replace_file
 import os
 from pathlib import Path
@@ -9,7 +9,7 @@ import tomlkit
 from .policy import isolated_path
 
 
-def ensure_browser(home: Path):
+def ensure_browser(home: Path, *, standalone_web_search=False):
     home=isolated_path(home)
     with (home/'browser-config.lock').open('a') as lock, file_lock(lock):
         path=home/'config.toml'
@@ -20,6 +20,10 @@ def ensure_browser(home: Path):
             with path.open('r',encoding='utf-8',newline='') as source:old=source.read()
         else:old=''
         config=tomlkit.parse(old)
+        if standalone_web_search:
+            # The pinned native provider policy validates whole top-level tables.
+            # Merge this leaf here so customers keep every other feature setting.
+            config.setdefault("features", tomlkit.table())["standalone_web_search"] = True
         servers=config.setdefault('mcp_servers',tomlkit.table())
         if 'codex_web' in servers:
             server=servers['codex_web']

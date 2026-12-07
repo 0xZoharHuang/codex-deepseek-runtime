@@ -1,0 +1,50 @@
+name: Windows native search and reasoning qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/reasoning-replay]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PIP_NO_CACHE_DIR: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13.3'
+          architecture: x64
+      - name: Install the reviewed source and reused Windows native archive
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'A disposable hosted Windows runner is required' }
+          $evidence = "$env:RUNNER_TEMP/cds-stream-evidence"
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          python -I -B install.py --root "$env:RUNNER_TEMP/cds-stream-install" --no-activate
+          $releases = @(Get-ChildItem "$env:RUNNER_TEMP/cds-stream-install/releases" -Directory)
+          if ($releases.Count -ne 1) { throw 'Expected one immutable release' }
+          $installed = Get-Content "$($releases[0].FullName)/installation.json" -Raw | ConvertFrom-Json
+          $installed | ConvertTo-Json -Depth 5 | Set-Content "$evidence/installation.json"
+          $python = Join-Path $releases[0].FullName 'venv/Scripts/python.exe'
+          & $python -I -m pip install --only-binary=:all: --require-hashes -r ci/requirements-test.lock
+          $env:CODEX_DEEPSEEK_TEST_CLI_BINARY = Join-Path $installed.native_package 'bin/codex.exe'
+          $env:CODEX_DEEPSEEK_TEST_HTTP_BINARY = Join-Path $installed.native_package 'bin/codex-http-transport.exe'
+          $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = '1'
+          & $python -I -B -c "import sys; sys.path.insert(0, '.'); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))" -p pytest_asyncio.plugin -W error -q -p no:cacheprovider --basetemp "$env:RUNNER_TEMP/cds-stream-tests" --junitxml "$evidence/windows-search-replay-tests.xml" tests/test_alpha_search.py tests/test_cli.py tests/test_web_config_newlines.py tests/test_replay_provenance.py tests/test_native_opaque_replay.py tests/test_opaque_replay.py tests/test_stream_commit_boundary.py tests/test_provider_failover.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows-search-replay-${{ github.sha }}
+          path: ${{ runner.temp }}/cds-stream-evidence/
+          retention-days: 14

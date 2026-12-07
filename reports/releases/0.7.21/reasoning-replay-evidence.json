@@ -1,0 +1,200 @@
+{
+  "schema": 1,
+  "source_identity": "c4bec396084c9651e3e7",
+  "legacy_hosted_native_probe": {
+    "native_tool_callbacks": 1,
+    "hosted_declared_on_both": true,
+    "provider_receipts": [
+      [
+        "deepseek",
+        "official_default",
+        200,
+        "completed"
+      ],
+      [
+        "deepseek",
+        "official_default",
+        200,
+        "completed"
+      ]
+    ],
+    "secret_present_in_native_continuation": true,
+    "exact_secret_recalled": false,
+    "output_reports_absent": true
+  },
+  "standalone_native_probe": {
+    "native_sha256": "4145a341fc49b6d6fa7b7c77871b983b6b36c6efeb21f718eb11ab1a5c75b681",
+    "passed": true,
+    "provider_reasoning_exact": true,
+    "reasoning_value_absent_from_visible_reviewed_input": true,
+    "model_route": "deepseek / official_default",
+    "model_requests": 7,
+    "alpha_requests": 4,
+    "alpha_completed_actions": [
+      {
+        "action": "search",
+        "has_result": true,
+        "query_present": true,
+        "result_count": 1
+      },
+      {
+        "action": "openPage",
+        "has_result": true,
+        "query_present": true,
+        "result_count": 1
+      },
+      {
+        "action": "findInPage",
+        "has_result": true,
+        "query_present": true,
+        "result_count": 1
+      }
+    ],
+    "alpha_result_summaries": [
+      {
+        "http": 200,
+        "result_count": 1,
+        "status": [
+          "success"
+        ],
+        "output_length": 5444
+      },
+      {
+        "http": 200,
+        "result_count": 1,
+        "status": [
+          "success"
+        ],
+        "output_length": 997
+      },
+      {
+        "http": 200,
+        "result_count": 1,
+        "status": [
+          "success"
+        ],
+        "output_length": 314
+      },
+      {
+        "http": 200,
+        "result_count": 1,
+        "status": [
+          "success"
+        ],
+        "output_length": 314
+      }
+    ],
+    "native_client_callbacks": 1,
+    "cold_same_uuid": true,
+    "final_contains_exact_canary": true,
+    "final_quote_verified": true
+  },
+  "exact_provider_wire": {
+    "model_request_index": 5,
+    "model_reasoning_utf8_bytes": 427,
+    "provider_reasoning_utf8_bytes": 427,
+    "full_prior_reasoning_exact": true,
+    "marker_exists_only_in_reasoning": true,
+    "call_id_and_result_pair": true,
+    "canary_regex_visible_before_receipt": false
+  },
+  "legacy_managed_search_history_control": {
+    "old_hosted_output": {
+      "https_status": 200,
+      "total_items": 6,
+      "tool_output_count": 1,
+      "tool_operation_type": [
+        "search"
+      ],
+      "exact_output_sequence_reused": true,
+      "hosted_declared_on_continuation": false
+    },
+    "responses_exact_prior_hosted_history": {
+      "http": 200,
+      "providers": [],
+      "request_marker_paths": [
+        "$.input[8].content[0].text"
+      ],
+      "echo": [
+        {
+          "where": [
+            "$.messages[5].reasoning_content"
+          ],
+          "model": "deepseek-flash",
+          "reas_len": [
+            0,
+            289,
+            702
+          ],
+          "provider_tools": 1
+        }
+      ],
+      "exact_match": true,
+      "absent": false,
+      "answer_chars": 12,
+      "events": [
+        "response.completed",
+        "response.content_part.added",
+        "response.content_part.done",
+        "response.created",
+        "response.debug",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.output_item.done",
+        "response.output_text.delta",
+        "response.output_text.done"
+      ],
+      "errors": [],
+      "output_reasoning": []
+    },
+    "responses_positive_without_prior_hosted_history": {
+      "http": 200,
+      "providers": [],
+      "request_marker_paths": [
+        "$.input[1].content[0].text"
+      ],
+      "echo": [
+        {
+          "where": [
+            "$.messages[1].reasoning_content"
+          ],
+          "model": "deepseek-flash",
+          "reas_len": [
+            702
+          ],
+          "provider_tools": 1
+        }
+      ],
+      "exact_match": true,
+      "absent": false,
+      "answer_chars": 12,
+      "events": [
+        "response.completed",
+        "response.content_part.added",
+        "response.content_part.done",
+        "response.created",
+        "response.debug",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.output_item.done",
+        "response.output_text.delta",
+        "response.output_text.done",
+        "response.reasoning_text.delta",
+        "response.reasoning_text.done"
+      ],
+      "errors": [],
+      "output_reasoning": [
+        {
+          "fields": [
+            "content",
+            "id",
+            "status",
+            "summary",
+            "type"
+          ],
+          "encrypted": false
+        }
+      ]
+    }
+  }
+}

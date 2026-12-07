@@ -455,7 +455,7 @@ def _explicit_hosted_opaque_move(current, alternate, provider, note):
 
 
 class Gateway:
-    def __init__(self, key: str, token: str, store: Store, catalog: dict, *, listen_socket=None, trace_source=None, native_http_binary=None, external_port=None, ordinary_default_provider=PROVIDER, peer_hosted_provider=None, ordinary_fallback_provider=None, provider_config_sha256=None):
+    def __init__(self, key: str, token: str, store: Store, catalog: dict, *, listen_socket=None, trace_source=None, native_http_binary=None, external_port=None, ordinary_default_provider=PROVIDER, peer_hosted_provider=None, ordinary_fallback_provider=None, provider_config_sha256=None, search_key=None):
         from .provider_config import validate, digest
         policy={"schema":1,"ordinary_default_provider":ordinary_default_provider}
         if peer_hosted_provider is not None:policy["peer_hosted_provider"]=peer_hosted_provider
@@ -488,6 +488,12 @@ class Gateway:
         self.listen_socket = listen_socket
         self.trace_source = trace_source
         self.native_http_binary = native_http_binary
+        self.alpha_search = None
+        if search_key is not None:
+            from .alpha_search import AlphaSearch
+            metadata = self.store.path.parent/'deepseek-search-native-http.json' if self.store else None
+            self.alpha_search = AlphaSearch(search_key, native_http_binary=native_http_binary,
+                                            metadata_path=metadata)
         self.external_port = external_port
         self.images = None
         self.image_gc = None
@@ -504,6 +510,8 @@ class Gateway:
         app.router.add_get("/health", self.health)
         app.router.add_get("/v1/models", self.models)
         app.router.add_post("/v1/responses", self.responses)
+        if self.alpha_search is not None:
+            app.router.add_post("/v1/alpha/search", self.search)
         self.runner = web.AppRunner(
             app, handler_cancellation=True, shutdown_timeout=5,
             access_log_class=front_access_logger(
@@ -531,7 +539,16 @@ class Gateway:
     async def __aexit__(self, *exc):
         await self.runner.cleanup()
         if self.image_gc is not None:await self.image_gc.stop()
-        await self.client.close()
+        try:
+            if self.alpha_search is not None:
+                await self.alpha_search.close()
+        finally:
+            await self.client.close()
+
+    async def search(self, request):
+        if not self.authorized(request):
+            return error_response("Unauthorized", 401)
+        return await self.alpha_search.handle(request)
 
     def authorized(self, request):
         return not request.headers.get("Origin") and hmac.compare_digest(request.headers.get("Authorization", ""), "Bearer " + self.token)
@@ -541,6 +558,7 @@ class Gateway:
             return error_response("Unauthorized", 401)
         return web.json_response({"status": "ready", "model": MODEL, "provider": self.ordinary_default_provider,
                                   "provider_config_sha256": self.provider_config_sha256,
+                                  "standalone_web_search": self.alpha_search is not None,
                                   "structured_provider": STRUCTURED_PROVIDER, "serial_provider": SERIAL_PROVIDER,
                                   "peer_hosted_provider": self.peer_hosted_provider,
                                   "fallbacks": self.ordinary_fallback_provider is not None,
@@ -555,6 +573,8 @@ class Gateway:
 
     def _prepare_route(self, body, headers, provider):
         payload, registry = prepare(body, self.store, ordinary_default_provider=provider, peer_hosted_provider=self.peer_hosted_provider, native_headers=headers, opaque_replay=True)
+        if self.alpha_search is not None and any(tool['type']=='openrouter:web_search' for tool in payload['tools']):
+            raise ProtocolError('This CDS home uses native standalone web search; refresh its managed runtime policy')
         return payload, registry
 
     def _read_credential(self):

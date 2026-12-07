@@ -53,7 +53,7 @@ def adapter_command():
 def native_environment(home,token,binary, *, install_shims=True, port=None):
     environment=dict(os.environ)
     for name in list(environment):
-        if (name.startswith('CODEX_') and name not in NATIVE_ENVIRONMENT) or name in {'OPENROUTER_API_KEY','OPENAI_API_KEY','__PYVENV_LAUNCHER__'}:
+        if (name.startswith('CODEX_') and name not in NATIVE_ENVIRONMENT) or name in {'OPENROUTER_API_KEY','OPENAI_API_KEY','DEEPSEEK_API_KEY','__PYVENV_LAUNCHER__'}:
             environment.pop(name,None)
     for name in NATIVE_OUTPUT_PATHS:
         if environment.get(name):environment[name]=str(isolated_path(Path(environment[name])))
@@ -151,10 +151,11 @@ def catalog() -> dict:
     return json.loads(path.read_text(encoding='utf-8'))
 
 
-def overrides(port: int) -> list[str]:
+def overrides(port: int, *, standalone_web_search=False) -> list[str]:
     provider = ('{name="DeepSeek via OpenRouter",base_url="http://127.0.0.1:' + str(port) +
                 '/v1",env_key="CODEX_DEEPSEEK_BRIDGE_TOKEN",wire_api="responses",supports_websockets=false,'
-                'capabilities={remote_compaction="unsupported"}}')
+                + ('supports_standalone_web_search=true,' if standalone_web_search else '')
+                + 'capabilities={remote_compaction="unsupported"}}')
     pairs = {
         "model_provider": json.dumps("deepseek_runtime"), "model": json.dumps(MODEL),
         "model_catalog_json": json.dumps(str(catalog_path())),
@@ -341,7 +342,6 @@ async def run(arguments: list[str]) -> int:
     root.mkdir(parents=True, exist_ok=True, mode=0o777 if WINDOWS else 0o700)
     private_runtime_home(runtime_home)
     from .web_config import ensure_browser
-    ensure_browser(runtime_home)
     arguments=bind_remote(arguments,check_attachment(arguments,runtime_home))
     # This invocation uses one immutable native package. Verify it once here;
     # every subsequent run (including the doctor's child) verifies independently.
@@ -351,9 +351,13 @@ async def run(arguments: list[str]) -> int:
     try:
         migrate_searches(root / 'adapter.sqlite', runtime_home, store)
         async with ProviderService(runtime_home,catalog_path(),native_binary=binary,owner=store.owner) as gateway:
-            values = dict(arg.split('=',1) for arg in overrides(gateway.port)[1::2])
+            standalone_search = gateway.metadata.get('standalone_web_search', False)
+            values = dict(arg.split('=',1) for arg in overrides(gateway.port, standalone_web_search=standalone_search)[1::2])
             expected = bindings(tomllib.loads('value='+values['model_providers.deepseek_runtime'])['value'],catalog_path(),runtime_home)
+            if standalone_search:
+                expected["features.standalone_web_search"] = True
             check_cli(arguments,expected)
+            ensure_browser(runtime_home, standalone_web_search=standalone_search)
             policy_home=runtime_home/'runtime-policy';private_directory(policy_home)
             policy=policy_home/'config.toml'
             content='\n'.join(key+'='+value for key,value in values.items() if key in expected)+'\n'
@@ -374,6 +378,7 @@ async def run(arguments: list[str]) -> int:
                 print(json.dumps({"native": str(binary), "version": NATIVE_VERSION, "model": MODEL,
                                   "provider": gateway.metadata["ordinary_default_provider"],
                                   "provider_config_sha256": gateway.metadata["provider_config_sha256"], "structured_provider": STRUCTURED_PROVIDER,
+                                  "web_search_backend": "deepseek-standalone" if standalone_search else "openrouter-hosted",
                                   "serial_provider": SERIAL_PROVIDER,
                                   "peer_hosted_provider": gateway.metadata.get("peer_hosted_provider",PEER_HOSTED_PROVIDER),
                                   "fallbacks": (gateway.metadata.get("provider_config") or {}).get("ordinary_fallback_provider") is not None,

@@ -71,7 +71,7 @@ class NativeTransport:
                 await self._stop();self.process=None;self.port=None;self.restarts+=1
             environment={key:value for key,value in os.environ.items()
                          if (not key.startswith('CODEX_') or key=='CODEX_CA_CERTIFICATE')
-                         and key not in {'OPENROUTER_API_KEY','OPENAI_API_KEY'}}
+                         and key not in {'OPENROUTER_API_KEY','OPENAI_API_KEY','DEEPSEEK_API_KEY'}}
             binary=Path(self.binary) if self.binary else native_helper()
             self.process=await asyncio.create_subprocess_exec(str(binary),stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,env=environment)

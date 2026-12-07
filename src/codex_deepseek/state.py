@@ -10,7 +10,7 @@ import time
 import uuid
 import zstandard
 
-from .protocol import PROVIDER, ProtocolError, native_history_fingerprint
+from .protocol import PROVIDER, ProtocolError, empty_reasoning_fingerprint, native_history_fingerprint
 from .processes import identity, matches, terminate
 from .platforms import private_directory, sqlite_filename
 
@@ -147,7 +147,7 @@ class Store:
 
     def completed_native_response(self, item):
         item_id = item.get('id')
-        fingerprint = native_history_fingerprint(item)
+        fingerprint = native_history_fingerprint(item) or empty_reasoning_fingerprint(item)
         if not isinstance(item_id, str) or not item_id or not fingerprint:
             return None
         rows = self.db.execute(
@@ -170,10 +170,11 @@ class Store:
                     if fingerprint:
                         self.db.execute('INSERT OR IGNORE INTO adapter_metadata VALUES (?,?)',
                                         ('native-complete-v1:' + fingerprint, 'completed'))
-                        item_id = normalized.get('id')
-                        if isinstance(item_id, str) and item_id:
-                            self.db.execute('INSERT OR IGNORE INTO completed_native_evidence VALUES (?,?,?)',
-                                            (item_id, fingerprint, key))
+                    item_id = normalized.get('id')
+                    receipt_fingerprint = fingerprint or empty_reasoning_fingerprint(normalized)
+                    if receipt_fingerprint and isinstance(item_id, str) and item_id:
+                        self.db.execute('INSERT OR IGNORE INTO completed_native_evidence VALUES (?,?,?)',
+                                        (item_id, receipt_fingerprint, key))
                 credential = getattr(events, 'opaque_credential', None)
                 if credential is not None:
                     from .opaque_replay import remember_completed

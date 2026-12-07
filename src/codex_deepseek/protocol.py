@@ -55,6 +55,23 @@ def native_history_fingerprint(item):
     return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=True,separators=(',',':')).encode()).hexdigest()
 
 
+def empty_reasoning_fingerprint(item):
+    """Identify a content-free reasoning placeholder by its native output ID."""
+    item_id = item.get('id')
+    if (item.get('type') != 'reasoning'
+            or not isinstance(item_id, str) or not item_id.startswith('rs_') or len(item_id) == 3
+            or set(item) - {'type', 'id', 'status', 'summary', 'content', 'encrypted_content'}
+            or item.get('status') not in (None, 'completed')
+            or item.get('encrypted_content') is not None
+            or item.get('summary') != []
+            or item.get('content') not in (None, [])):
+        return None
+    # The regular content digest intentionally omits the ID. Empty items
+    # require their own exact receipt so one placeholder cannot attest any other.
+    value = json.dumps(['completed-empty-reasoning-v1', item_id], ensure_ascii=True)
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
 LOGGER = logging.getLogger(__name__)
 ARGUMENT_DIAGNOSTIC_REASONS = frozenset({
     "producer_append_constraint_violation",
@@ -319,6 +336,11 @@ class Registry:
         peer_history_items = []
         result = []
         context_positions = set()
+        origin = getattr(self.search_store, 'completed_native_response', None)
+        if origin is not None:
+            # A proven empty placeholder contributes no provider-side context.
+            # Filter the request copy before checking unfinished assistant suffixes.
+            items = [item for item in items if not (empty_reasoning_fingerprint(item) and origin(item))]
         for original in self.regroup_tool_history(items):
             item = copy.deepcopy(original)
             kind = item.get("type", "message")

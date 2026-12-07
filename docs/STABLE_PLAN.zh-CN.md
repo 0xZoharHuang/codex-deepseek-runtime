@@ -1,5 +1,7 @@
 # CDS 按平台安装、升级与回滚方案
 
+v0.7.21 沿用已有原生包。使用 OpenRouter 凭据进行推理，并通过进程环境中的 `DEEPSEEK_API_KEY` 为原生网页工具提供官方 Alpha Search。迁移时先停止该 home 的旧服务和原生进程，切换安装后沿用原 home 和 UUID。用 `codex-deepseek runtime status` 核对 `web_search_backend` 为 `deepseek-standalone`。[v0.7.21 部署与验收](../reports/releases/0.7.21/README.md)
+
 v0.7.20 沿用三平台原生包，更新 CDS 网关的流式提交边界。部署时按新发行的源码和既有原生归档校验新入口，在自己的部署窗口切换。旧线程可从原 CDS home 和 UUID 续接。更新前已写入的失败流残项继续按原有历史路由规则处理。[v0.7.20 验收与升级](../reports/releases/0.7.20/README.md)
 
 v0.7.19 使用 Windows P42，Linux 和 macOS 继续使用各自的 P35 原生归档。Windows 集成方先在独立安装根验收，再于部署窗口为原 CDS home 切换入口，按原 UUID 恢复会话。PowerShell 7 和 Windows PowerShell 5.1 沿用原生运行时的选择顺序。旧版 P41 可用于滚回上一发布版本。[v0.7.19 验收与升级](../reports/releases/0.7.19/README.md) · [各平台安装步骤](../README.md#安装并运行)

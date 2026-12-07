@@ -1,6 +1,7 @@
 """Incomplete native reasoning/tool history stays intact on a compatible route."""
 import copy
 from types import SimpleNamespace
+import pytest
 from codex_deepseek.protocol import MODEL,Registry,native_history_fingerprint,prepare
 from codex_deepseek.state import Store
 
@@ -79,3 +80,79 @@ def test_nonstream_terminal_validation_attests_the_same_native_semantics(tmp_pat
         receipt=store.start();store.finish(receipt,'completed',200,events)
         assert prepare(request(),store)[0]['provider']['only']==['deepseek']
     finally:store.close()
+
+def empty_reasoning(item_id='rs_provider_empty'):
+    return {'type': 'reasoning', 'id': item_id, 'summary': [], 'encrypted_content': None}
+
+
+@pytest.mark.parametrize('trailing', [False, True])
+def test_only_receipt_backed_empty_reasoning_stays_on_the_official_route(tmp_path, trailing):
+    path = tmp_path / 'state.sqlite'
+    body = request()
+    body['input'].insert(len(body['input']) if trailing else 0, empty_reasoning())
+    original = copy.deepcopy(body)
+    store = Store(path)
+    try:
+        complete(store, history())
+        # Old receipts supplied no proof of the empty placeholder.
+        assert prepare(body, store)[0]['provider']['only'] == ['morph/fp8']
+        for status in ('failed', 'adapter_error', 'cancelled', 'incomplete'):
+            complete(store, [empty_reasoning()], status)
+            assert store.completed_native_response(empty_reasoning()) is None
+        complete(store, [{**empty_reasoning(), 'content': None, 'status': 'completed'}])
+    finally:
+        store.close()
+
+    store = Store(path)
+    try:
+        payload, registry = prepare(body, store)
+        assert payload['provider']['only'] == ['deepseek']
+        assert registry.route_reason == 'official_default'
+        assert body == original
+        assert all(item.get('id') != 'rs_provider_empty' for item in payload['input'])
+        assert payload['input'][0] == history()[0]
+        assert payload['input'][-1] == history()[-1] | {'type': 'function_call_output'}
+        assert native_history_fingerprint(empty_reasoning()) is None
+        assert store.completed_native_response({**empty_reasoning(), 'content': []})
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize('change', [
+    {'id': 'rs_other'}, {'id': None}, {'id': 'native-will-strip-this-id'},
+    {'content': [{'type': 'reasoning_text', 'text': 'unaltered policy for material content'}]},
+    {'summary': [{'type': 'summary_text', 'text': 'unattested summary'}]},
+    {'reasoning_content': 'unexpected provider extension'},
+    {'status': 'in_progress'},
+])
+def test_receipt_cannot_authorize_a_different_or_nonempty_placeholder(tmp_path, change):
+    store = Store(tmp_path / 'state.sqlite')
+    try:
+        complete(store, [empty_reasoning(), *history()])
+        body = request()
+        body['input'].insert(0, {**empty_reasoning(), **change})
+        payload, registry = prepare(body, store)
+        assert payload['provider']['only'] == ['morph/fp8']
+        assert registry.route_reason == 'unattested_native_history_with_hosted_tools'
+        assert payload['input'][0] == body['input'][0]
+    finally:
+        store.close()
+
+
+def test_empty_placeholder_needs_a_unique_receipt_and_never_stands_in_for_ciphertext(tmp_path):
+    store = Store(tmp_path / 'state.sqlite')
+    try:
+        complete(store, [empty_reasoning(), *history()])
+        assert store.completed_native_response(empty_reasoning())
+        encrypted = {**empty_reasoning(), 'encrypted_content': 'fixture-ciphertext'}
+        assert store.completed_native_response(encrypted) is None
+        body = request()
+        body['input'].insert(0, encrypted)
+        payload, _ = prepare(body, store, opaque_replay=True)
+        assert payload['input'][0] == encrypted
+        complete(store, [empty_reasoning()])
+        body['input'][0] = empty_reasoning()
+        assert store.completed_native_response(empty_reasoning()) is None
+        assert prepare(body, store)[0]['provider']['only'] == ['morph/fp8']
+    finally:
+        store.close()

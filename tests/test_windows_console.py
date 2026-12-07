@@ -43,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
   self.wfile.write(b'data: {"type":"response.created","response":{"id":"fixture","status":"in_progress","output":[]}}\n\n');self.wfile.flush();received.set();stop.wait(20)
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler);server.daemon_threads=True
 threading.Thread(target=server.serve_forever,daemon=True).start();port=server.server_address[1]
-base={key:value for key,value in os.environ.items() if not key.startswith('CODEX_') and key not in {'OPENROUTER_API_KEY','OPENAI_API_KEY','__PYVENV_LAUNCHER__'}}
+base={key:value for key,value in os.environ.items() if not key.startswith('CODEX_') and key not in {'OPENROUTER_API_KEY','OPENAI_API_KEY','DEEPSEEK_API_KEY','__PYVENV_LAUNCHER__'}}
 base['PATH']=str(Path(os.environ['SystemRoot'])/'System32')+os.pathsep+os.environ['SystemRoot'];base['FIXTURE_TOKEN']='LOCAL'
 (root/'catalog.json').write_bytes((source/'catalog.json').read_bytes())
 args=['exec','--json','--skip-git-repo-check','--sandbox','danger-full-access','Stay on this request until interrupted. Do not run commands.']
@@ -57,6 +57,7 @@ else:
 import asyncio
 import codex_deepseek.cli as cli
 class LocalProvider:
+ metadata={{'standalone_web_search':False}}
  def __init__(self,*args,**kwargs):self.port={port};self.token='LOCAL'
  async def __aenter__(self):return self
  async def __aexit__(self,*args):return False

@@ -69,6 +69,13 @@ def check_cli(arguments,expected):
         if token in {'--oss','--local-provider'} or token.startswith('--local-provider='):
             raise ProtocolError('This dedicated entrypoint pins DeepSeek; selecting another local model provider is incompatible with that binding')
         assignment=None;model=None
+        if token.split("=", 1)[0] in {"--enable", "--disable"}:
+            option, separator, feature = token.partition("=")
+            if not separator and index+1<len(arguments):
+                index += 1
+                feature = arguments[index]
+            if feature:
+                check_value("features."+feature, option=="--enable", expected)
         if token in {'-c','--config','-m','--model'} and index+1<len(arguments):
             index+=1
             if token in {'-c','--config'}:assignment=arguments[index]

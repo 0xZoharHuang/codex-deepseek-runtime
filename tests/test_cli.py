@@ -70,9 +70,10 @@ def test_native_diagnostic_and_terminal_controls_survive_app_isolation(tmp_path,
     for name,value in values.items():monkeypatch.setenv(name,value)
     monkeypatch.setenv('CODEX_APP_TOOLS_PIPE_PATH','/app/private/socket')
     monkeypatch.setenv('OPENROUTER_API_KEY','never-forward-this-key')
+    monkeypatch.setenv('DEEPSEEK_API_KEY','sk-synthetic-search-private')
     result=native_environment(tmp_path/'profile','local-token',tmp_path/'bin/codex',install_shims=False)
     assert all(result.get(name)==value for name,value in values.items())
-    assert 'CODEX_APP_TOOLS_PIPE_PATH' not in result and 'OPENROUTER_API_KEY' not in result
+    assert not {'CODEX_APP_TOOLS_PIPE_PATH', 'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY'} & result.keys()
 
 
 def test_native_diagnostic_paths_cannot_write_into_app_state(tmp_path,monkeypatch):
@@ -264,3 +265,28 @@ def test_native_offline_commands_leave_proxy_bypass_unchanged(tmp_path,monkeypat
         assert {name:result[name] for name in ('NO_PROXY','no_proxy') if name in result}==values
         assert result['HTTPS_PROXY']==inherited['HTTPS_PROXY']
         assert 'CODEX_DEEPSEEK_BRIDGE_PORT' not in result and inherited==original
+
+def test_standalone_search_binding_contains_no_search_credential():
+    import tomllib
+    from codex_deepseek.cli import overrides
+
+    legacy = tomllib.loads("\n".join(overrides(1234)[1::2]))
+    standalone = tomllib.loads("\n".join(overrides(1234, standalone_web_search=True)[1::2]))
+    assert 'features' not in legacy
+    assert 'features' not in standalone
+    old = legacy['model_providers']['deepseek_runtime']
+    assert standalone['model_providers']['deepseek_runtime'] == {
+        **old, 'supports_standalone_web_search': True
+    }
+    assert old['env_key'] == 'CODEX_DEEPSEEK_BRIDGE_TOKEN'
+
+def test_enabled_standalone_search_checks_native_feature_overrides():
+    import pytest
+    from codex_deepseek.policy import check_cli, ProtocolError
+
+    expected = {'features.standalone_web_search': True}
+    check_cli(['--disable', 'memories', 'app-server'], expected)
+    for arguments in (['--disable', 'standalone_web_search'], ['--disable=standalone_web_search'],
+                      ['-c', 'features.standalone_web_search=false']):
+        with pytest.raises(ProtocolError, match='standalone_web_search'):
+            check_cli([*arguments, 'app-server'], expected)
