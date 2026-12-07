@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.request
 import zipfile
@@ -106,17 +107,34 @@ def child_verify(args):
 
     def missing(target):
         try:
-            win32cred.CredRead(target, win32cred.CRED_TYPE_GENERIC)
+            win32cred.CredRead(target, win32cred.CRED_TYPE_GENERIC, 0)
         except pywintypes.error as error:
             if error.winerror == 1168:
                 return True
             raise
         return False
 
+    class GenericCredential(C.Structure):
+        _fields_ = [
+            ('flags', W.DWORD), ('type', W.DWORD), ('target', W.LPWSTR), ('comment', W.LPWSTR),
+            ('last_written', W.FILETIME), ('blob_size', W.DWORD), ('blob', C.c_void_p),
+            ('persist', W.DWORD), ('attribute_count', W.DWORD), ('attributes', C.c_void_p),
+            ('alias', W.LPWSTR), ('username', W.LPWSTR),
+        ]
+
+    native_write = C.WinDLL('advapi32', use_last_error=True).CredWriteW
+    native_write.argtypes = [C.POINTER(GenericCredential), W.DWORD]
+    native_write.restype = W.BOOL
+
     def store(target, blob):
-        win32cred.CredWrite({'Type': win32cred.CRED_TYPE_GENERIC, 'TargetName': target,
-                            'UserName': 'cds-platform-fixture', 'CredentialBlob': blob,
-                            'Persist': win32cred.CRED_PERSIST_LOCAL_MACHINE}, 0)
+        # pywin32 CredWrite converts the credential blob to WCHAR. Use WinCred
+        # directly so the test can provision independently encoded UTF-8 bytes.
+        buffer = C.create_string_buffer(blob)
+        record = GenericCredential(type=win32cred.CRED_TYPE_GENERIC, target=target,
+                                   username='cds-platform-fixture', blob_size=len(blob),
+                                   blob=C.addressof(buffer), persist=win32cred.CRED_PERSIST_LOCAL_MACHINE)
+        if not native_write(C.byref(record), 0):
+            raise C.WinError(C.get_last_error())
 
     release = entry.parents[2]
     installation = json.loads((release / 'installation.json').read_text(encoding='utf-8'))
@@ -137,6 +155,7 @@ def child_verify(args):
         rotated = 'sk-' + secrets.token_hex(16)
         override = 'sk-' + secrets.token_hex(16)
         require(search_credential() is None, 'An empty Platform entry selected standalone search')
+        proof['stage'] = 'write_openrouter_store_fixture'
         store(OPENROUTER_TARGET, openrouter.encode())
         written.append(OPENROUTER_TARGET)
         require(credential() == openrouter and search_credential() is None,
@@ -174,6 +193,8 @@ def child_verify(args):
     except Exception as error:
         proof['failure_type'] = type(error).__name__
         proof['system_error'] = getattr(error, 'winerror', None) or getattr(error, 'errno', None)
+        proof['stack'] = [{'file': Path(frame.filename).name, 'line': frame.lineno, 'function': frame.name}
+                          for frame in traceback.extract_tb(error.__traceback__)]
         if isinstance(error, RuntimeError):
             proof['reason'] = str(error)
         raise
@@ -182,7 +203,7 @@ def child_verify(args):
         cleaned = True
         for target in written:
             try:
-                win32cred.CredDelete(target, win32cred.CRED_TYPE_GENERIC)
+                win32cred.CredDelete(target, win32cred.CRED_TYPE_GENERIC, 0)
                 cleaned = missing(target) and cleaned
             except pywintypes.error:
                 cleaned = False
@@ -201,20 +222,39 @@ def child_install(args):
                       PIP_NO_CACHE_DIR='1', PIP_DISABLE_PIP_VERSION_CHECK='1', PYTHONUTF8='1')
     install = args.root / 'installed'
     output = args.root / 'child-credential-evidence.json'
-    proc = run([sys.executable, '-I', '-B', str(args.source / 'install.py'),
-                '--root', str(install), '--no-activate'], cwd=args.root, env=os.environ, timeout=240)
-    if proc.returncode:
-        write_receipt(output, {'status': 'failed', 'stage': 'ordinary_windows_install',
-                               'exit_code': proc.returncode, 'install_error_tail': proc.stderr[-1800:]})
-    require(proc.returncode == 0, 'Immutable candidate install failed under the ordinary account')
-    (release,) = (install / 'releases').iterdir()
-    actor = release / 'venv/Scripts/python.exe'
-    probe = run([actor, '-I', '-B', __file__, '--verify', '--root', str(args.root)],
-                cwd=args.root, env=os.environ, timeout=390)
-    if probe.returncode and not output.is_file():
-        write_receipt(output, {'status': 'failed', 'stage': 'installed_verifier',
-                               'exit_code': probe.returncode, 'actor_error_tail': probe.stderr[-1400:]})
-    require(probe.returncode == 0, 'Installed credential probe failed')
+    try:
+        proc = run([sys.executable, '-I', '-B', str(args.source / 'install.py'),
+                    '--root', str(install), '--no-activate'], cwd=args.root, env=os.environ, timeout=240)
+        if proc.returncode:
+            write_receipt(output, {'status': 'failed', 'stage': 'ordinary_windows_install',
+                                   'exit_code': proc.returncode, 'install_error_tail': proc.stderr[-1800:]})
+        require(proc.returncode == 0, 'Immutable candidate install failed under the ordinary account')
+        (release,) = (install / 'releases').iterdir()
+        actor = release / 'venv/Scripts/python.exe'
+        probe = run([actor, '-I', '-B', __file__, '--verify', '--root', str(args.root)],
+                    cwd=args.root, env=os.environ, timeout=390)
+        if probe.returncode and not output.is_file():
+            write_receipt(output, {'status': 'failed', 'stage': 'installed_verifier',
+                                   'exit_code': probe.returncode, 'actor_error_tail': probe.stderr[-1400:]})
+    finally:
+        # The installer protects these directories for its own Windows SID.
+        # Retire them from the same account before the controller removes it.
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            for path in (home, install):
+                if path.is_dir():
+                    with suppress(OSError):
+                        shutil.rmtree(path)
+            if not home.exists() and not install.exists():
+                break
+            time.sleep(0.25)
+        proof = (json.loads(output.read_bytes()) if output.is_file()
+                 else {'status': 'failed', 'stage': 'ordinary_actor_startup'})
+        proof['ordinary_actor_owned_data_removed'] = not home.exists() and not install.exists()
+        if not proof['ordinary_actor_owned_data_removed']:
+            proof['status'] = 'failed'
+        write_receipt(output, proof)
+    require(proof['status'] == 'passed', 'Installed credential probe failed')
 
 
 def delete_profile(sid):
