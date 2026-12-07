@@ -63,10 +63,12 @@ message completion, without coercing values or fetching remote schema resources.
 Native sampling retry remains the recovery mechanism.
 
 `verify_protocol_recovery.py --entry /immutable/release/venv/bin/codex-deepseek
---output /private/recovery` is a reviewable reproduction of both recovery contracts:
-it injects one explicit upstream fault, then forwards the native retry to the real
-fixed model. It checks actual native errors, continuation evidence and final output,
-and rejects any client-tool execution. It does not claim an OpenRouter server fix.
+--output /private/recovery` injects one upstream fault, then forwards the native
+retry to the fixed real model. The current verifier checks that failed model items
+never enter either the native retry input or the forwarded input. It checks the
+official route, final native output, and absence of client-tool execution. The
+`provider-server-error` case sends both reasoning and declared-tool completions
+before the upstream failure, with hosted web search enabled.
 
 ### Native MCP interruption lifetime
 

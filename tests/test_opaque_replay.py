@@ -292,12 +292,12 @@ async def test_failed_stream_does_not_publish_opaque_or_make_replayable(upstream
     assert len(requests)==before
 
 
-async def test_prior_tool_event_is_not_rolled_back_by_later_opaque_failure(upstream,tmp_path):
+async def test_later_opaque_failure_discards_prior_uncommitted_tool(upstream,tmp_path):
     state,items,_=upstream;state.update(fail=True,tool_first=True)
     body=original();body['tools']=[{'type':'function','name':'synthetic_tool','parameters':{'type':'object'}}]
     async with running(tmp_path/'adapter.sqlite') as (post,store):
         status,text=await post(body)
-        assert status==200 and 'response.output_item.done' in text and 'call_prior' in text
+        assert status==200 and 'response.output_item.done' not in text and 'call_prior' not in text
         assert 'response.failed' in text and 'response.completed' not in text
         assert all(x['encrypted_content'] not in text for x in items)
         assert store.db.execute('select status from receipts').fetchone()[0]=='failed'

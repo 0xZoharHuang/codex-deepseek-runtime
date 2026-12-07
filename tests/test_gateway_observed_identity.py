@@ -1,5 +1,4 @@
 """Real loopback HTTP identity boundaries; no model or native tool execution."""
-import asyncio
 import json
 
 import aiohttp
@@ -138,8 +137,8 @@ async def test_equivalent_exact_aliases_may_change_spelling_within_one_stream(fa
     finally:
         store.close()
 
-async def test_late_mismatch_keeps_already_delivered_tool_and_effect(fake_upstream, tmp_path):
-    calls = []; effect = tmp_path / "downstream-effect.txt"; dispatched = asyncio.Event()
+async def test_late_mismatch_never_publishes_or_dispatches_the_uncommitted_tool(fake_upstream, tmp_path):
+    calls = []; effect = tmp_path / "downstream-effect.txt"
     tool = {"type": "function_call", "id": "fc-one", "call_id": "call-one", "name": "ping", "arguments": "{}", "status": "completed"}
     async def provider(request):
         calls.append(await request.json())
@@ -147,8 +146,6 @@ async def test_late_mismatch_keeps_already_delivered_tool_and_effect(fake_upstre
         await reply.prepare(request)
         await reply.write(encode_sse({"type": "response.created", "response": {"id": "gen-loopback", "model": MODEL}}))
         await reply.write(encode_sse({"type": "response.output_item.done", "output_index": 0, "item": tool}))
-        await asyncio.wait_for(dispatched.wait(), 5)
-        assert effect.read_text() == "call-one"
         await reply.write(encode_sse({"type": "response.completed", "response": terminal(output=[tool], provider="Morph")}))
         await reply.write_eof()
         return reply
@@ -162,14 +159,12 @@ async def test_late_mismatch_keeps_already_delivered_tool_and_effect(fake_upstre
                 async for event in sse_events(reply.content):
                     events.append(event)
                     if event["type"] == "response.output_item.done":
-                        # A synthetic downstream consumer performs an observable local effect
-                        # on real HTTP delivery, before the provider sends the contradiction.
+                        # A leaked done would authorize an observable local effect.
                         assert event["item"]["call_id"] == "call-one"
                         effect.write_text("call-one")
-                        dispatched.set()
-        assert effect.read_text() == "call-one" and len(calls) == 1
+        assert not effect.exists() and len(calls) == 1
         assert events[-1]["type"] == "response.failed" and not any(x["type"] == "response.completed" for x in events)
-        assert sum(x["type"] == "response.output_item.done" for x in events) == 1
+        assert not any(x["type"] == "response.output_item.done" for x in events)
         assert store.db.execute("SELECT status,response_id FROM receipts").fetchone() == ("adapter_error", "gen-loopback")
         assert no_attestations(store)
     finally:

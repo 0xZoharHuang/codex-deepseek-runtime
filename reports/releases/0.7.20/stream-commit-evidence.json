@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "source_identity": "2b92658aea7188c16afa",
+  "native_recovery": {
+    "platform": "aarch64-apple-darwin",
+    "fault": "provider-server-error",
+    "requests": 2,
+    "input_unchanged": true,
+    "hosted_web_search": true,
+    "routes": [
+      {
+        "provider": "deepseek",
+        "route_reason": "official_default",
+        "upstream_http_status": 200,
+        "status": "failed"
+      },
+      {
+        "provider": "deepseek",
+        "route_reason": "official_default",
+        "upstream_http_status": 200,
+        "status": "completed"
+      }
+    ],
+    "native_client_tool_executions": 0,
+    "adjacent_real_recovery_cases": [
+      "schema",
+      "schema-multiple",
+      "schema-overflow",
+      "schema-tool-before-terminal",
+      "schema-tool-final",
+      "undeclared-tool"
+    ]
+  },
+  "reasoning_diagnostic": {
+    "adapter_version": "0.7.19",
+    "provider": "deepseek",
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "reasoning_effort": "max",
+    "control_matrix": {
+      "same_turn": {
+        "content_and_summary": {
+          "exact_canary": false,
+          "input_tokens": 873,
+          "provider_reasoning_content_lengths": [
+            0
+          ],
+          "http": 200
+        },
+        "visible_positive": {
+          "exact_canary": true,
+          "input_tokens": 888,
+          "provider_reasoning_content_lengths": [
+            0
+          ],
+          "http": 200
+        },
+        "negative": {
+          "exact_canary": false,
+          "input_tokens": 873,
+          "provider_reasoning_content_lengths": [
+            0
+          ],
+          "http": 200
+        },
+        "normal_no_debug": {
+          "exact_canary": false,
+          "input_tokens": 873,
+          "provider_reasoning_content_lengths": [],
+          "http": 200
+        },
+        "content_only": {
+          "exact_canary": false,
+          "input_tokens": 873,
+          "provider_reasoning_content_lengths": [
+            0
+          ],
+          "http": 200
+        }
+      },
+      "with_next_user_turn": {
+        "negative": {
+          "exact_canary": false,
+          "input_tokens": 909,
+          "provider_reasoning_content_lengths": [],
+          "http": 200
+        },
+        "summary_only": {
+          "exact_canary": false,
+          "input_tokens": 909,
+          "provider_reasoning_content_lengths": [],
+          "http": 200
+        },
+        "content_only": {
+          "exact_canary": false,
+          "input_tokens": 909,
+          "provider_reasoning_content_lengths": [],
+          "http": 200
+        },
+        "content_and_summary": {
+          "exact_canary": false,
+          "input_tokens": 909,
+          "provider_reasoning_content_lengths": [],
+          "http": 200
+        },
+        "visible_positive": {
+          "exact_canary": true,
+          "input_tokens": 925,
+          "provider_reasoning_content_lengths": [],
+          "http": 200
+        }
+      }
+    }
+  }
+}
