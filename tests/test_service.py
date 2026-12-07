@@ -195,17 +195,19 @@ def test_concurrent_large_catalog_reads_survive_three_worker_crashes(tmp_path,mo
             assert current['port']==value['port'] and current['token']==value['token'] and healthy(current)
     finally:terminate(value['pid'],value['birth'],timeout=8)
 
-def test_search_credential_is_bound_to_service_identity(tmp_path, monkeypatch):
+def test_nonwindows_search_credential_is_bound_to_service_identity(tmp_path, monkeypatch):
     import pytest
-    from codex_deepseek.credentials import search_credential
+    from types import SimpleNamespace
+    from codex_deepseek import credentials
     from codex_deepseek.service import code_id
 
+    monkeypatch.setattr(credentials, "sys", SimpleNamespace(platform="linux"))
     catalog = tmp_path / 'catalog.json'
     catalog.write_text('{}', encoding='utf-8')
     monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)
     legacy = code_id(catalog)
     monkeypatch.setenv('DEEPSEEK_API_KEY', 'sk-synthetic-standalone-first')
-    assert search_credential() == 'sk-synthetic-standalone-first'
+    assert credentials.search_credential() == 'sk-synthetic-standalone-first'
     configured = code_id(catalog)
     assert configured != legacy
     monkeypatch.setenv('DEEPSEEK_API_KEY', 'sk-synthetic-standalone-rotated')

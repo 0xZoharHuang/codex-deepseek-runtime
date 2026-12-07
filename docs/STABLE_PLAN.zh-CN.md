@@ -1,5 +1,7 @@
 # CDS 按平台安装、升级与回滚方案
 
+v0.7.22 沿用 v0.7.21 的三平台原生归档。Windows 在当前员工的凭据管理器里设置 Generic 目标 `ai.codex.deepseek.platform`，再用 `runtime status` 回读独立搜索。Linux 和 macOS 保持 `DEEPSEEK_API_KEY`。[v0.7.22 部署与回读](../reports/releases/0.7.22/README.md)
+
 v0.7.21 沿用已有原生包。使用 OpenRouter 凭据进行推理，并通过进程环境中的 `DEEPSEEK_API_KEY` 为原生网页工具提供官方 Alpha Search。迁移时先停止该 home 的旧服务和原生进程，切换安装后沿用原 home 和 UUID。用 `codex-deepseek runtime status` 核对 `web_search_backend` 为 `deepseek-standalone`。[v0.7.21 部署与验收](../reports/releases/0.7.21/README.md)
 
 v0.7.20 沿用三平台原生包，更新 CDS 网关的流式提交边界。部署时按新发行的源码和既有原生归档校验新入口，在自己的部署窗口切换。旧线程可从原 CDS home 和 UUID 续接。更新前已写入的失败流残项继续按原有历史路由规则处理。[v0.7.20 验收与升级](../reports/releases/0.7.20/README.md)

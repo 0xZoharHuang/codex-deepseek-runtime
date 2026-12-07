@@ -7,14 +7,42 @@ import subprocess
 import sys
 
 SERVICE='ai.codex.deepseek.openrouter'
+DEEPSEEK_PLATFORM_SERVICE='ai.codex.deepseek.platform'
 DEEPSEEK_SEARCH_KEY='DEEPSEEK_API_KEY'
+CRED_TYPE_GENERIC=1
 
 
 def search_credential():
-    value=os.environ.get(DEEPSEEK_SEARCH_KEY,'').strip()
-    if value and (not value.startswith('sk-') or value.startswith('sk-or-') or any(c.isspace() for c in value)):
-        raise ValueError('Native web search requires a DeepSeek Platform API key in DEEPSEEK_API_KEY')
-    return value or None
+    if sys.platform=='win32':
+        blob=_read_windows_generic(DEEPSEEK_PLATFORM_SERVICE)
+        if blob is None:
+            return None
+        source=f'Windows Credential Manager target {DEEPSEEK_PLATFORM_SERVICE}'
+        value=_decode_windows_platform_key(blob)
+    else:
+        source=DEEPSEEK_SEARCH_KEY
+        value=os.environ.get(source,'').strip()
+        if not value:
+            return None
+    if (not value.startswith('sk-') or len(value)<=3 or value.startswith('sk-or-')
+            or not value.isascii() or not value.isprintable() or any(c.isspace() for c in value)):
+        raise ValueError(f'Native web search requires a DeepSeek Platform API key in {source}')
+    return value
+
+
+def _decode_windows_platform_key(blob):
+    # Generic blobs are application-defined. Accept the UTF-8 used by
+    # provisioners and the UTF-16LE used by native Windows password writers.
+    if blob.startswith(b'\xff\xfe'):
+        blob,encoding=blob[2:],'utf-16-le'
+    elif blob.startswith(b's\x00k\x00-\x00'):
+        encoding='utf-16-le'
+    else:
+        encoding='utf-8-sig'
+    try:
+        return blob.decode(encoding).rstrip('\0').strip()
+    except UnicodeError:
+        raise ValueError(f'Cannot decode Windows Credential Manager target {DEEPSEEK_PLATFORM_SERVICE}') from None
 
 
 def _windows_api():
@@ -31,16 +59,24 @@ def _windows_api():
     return api,CREDENTIAL
 
 
+def _read_windows_generic(target):
+    api,kind=_windows_api();pointer=ctypes.POINTER(kind)()
+    if api.CredReadW(target,CRED_TYPE_GENERIC,0,ctypes.byref(pointer)):
+        try:
+            return ctypes.string_at(pointer.contents.CredentialBlob,pointer.contents.CredentialBlobSize)
+        finally:
+            api.CredFree(pointer)
+    error=ctypes.get_last_error()
+    if error not in {1168,1312}:raise ctypes.WinError(error)
+    return None
+
+
 def credential():
     override=os.environ.get('OPENROUTER_API_KEY','').strip()
     if override:return override
     if sys.platform=='win32':
-        api,kind=_windows_api();pointer=ctypes.POINTER(kind)()
-        if api.CredReadW(SERVICE,1,0,ctypes.byref(pointer)):
-            try:return ctypes.string_at(pointer.contents.CredentialBlob,pointer.contents.CredentialBlobSize).decode('utf-8').strip()
-            finally:api.CredFree(pointer)
-        error=ctypes.get_last_error()
-        if error not in {1168,1312}:raise ctypes.WinError(error)
+        blob=_read_windows_generic(SERVICE)
+        if blob is not None:return blob.decode('utf-8').strip()
     else:
         command=['security','find-generic-password','-a','default','-s',SERVICE,'-w'] if sys.platform=='darwin' else ['secret-tool','lookup','service',SERVICE,'account','default']
         if shutil.which(command[0]):
@@ -57,7 +93,7 @@ def setup_key():
         secret=getpass.getpass('OpenRouter API key (Windows Credential Manager): ').strip()
         if not secret:raise RuntimeError('Empty credential was not stored')
         raw=secret.encode('utf-8');buffer=(ctypes.c_ubyte*len(raw)).from_buffer_copy(raw)
-        api,kind=_windows_api();record=kind(Type=1,TargetName=SERVICE,CredentialBlobSize=len(raw),CredentialBlob=buffer,Persist=2,UserName='default')
+        api,kind=_windows_api();record=kind(Type=CRED_TYPE_GENERIC,TargetName=SERVICE,CredentialBlobSize=len(raw),CredentialBlob=buffer,Persist=2,UserName='default')
         if not api.CredWriteW(ctypes.byref(record),0):
             error=ctypes.get_last_error()
             if error==1312:raise RuntimeError('Windows Credential Manager requires an interactive Windows sign-in session. For SSH/CI, supply OPENROUTER_API_KEY through the secure process environment.')
