@@ -1,5 +1,4 @@
 """Unknown identity on error-only incomplete responses; real loopback, no model."""
-import asyncio
 import copy
 import json
 
@@ -25,7 +24,6 @@ def incomplete(model="unknown", reason="max_output_tokens"):
 async def exchange(fake_upstream, tmp_path, terminal, *, stream, prefix=False,
                    initial_model=MODEL, event_type=None):
     calls = []
-    dispatched = asyncio.Event()
     effect = tmp_path / "effect.txt"
     prior = {"type": "function_call", "id": "fc-committed", "call_id": "call-committed",
              "name": "ping", "arguments": "{}", "status": "completed"}
@@ -44,7 +42,6 @@ async def exchange(fake_upstream, tmp_path, terminal, *, stream, prefix=False,
         if prefix:
             await reply.write(encode_sse({"type": "response.output_item.done", "output_index": 0,
                                           "item": prior}))
-            await asyncio.wait_for(dispatched.wait(), 5)
         await reply.write(encode_sse({"type": event_type or "response." + response["status"],
                                      "response": response}))
         await reply.write_eof()
@@ -71,7 +68,6 @@ async def exchange(fake_upstream, tmp_path, terminal, *, stream, prefix=False,
                                 assert event["item"]["call_id"] == "call-committed"
                                 with effect.open("a") as out:
                                     out.write("call-committed\n")
-                                dispatched.set()
                         result = None
                     else:
                         result = await reply.json()
@@ -96,8 +92,9 @@ def assert_incomplete(observed, *, stream):
         result = events[-1]["response"]
     else:
         result = observed["result"]
-    assert result == observed["expected"]
-    assert result["output"][-1]["arguments"] == '{"partial":'
+    assert result == ({**observed["expected"], "output": []} if stream else observed["expected"])
+    if not stream:
+        assert result["output"][-1]["arguments"] == '{"partial":'
 
 
 def assert_rejected(observed, *, stream):
@@ -170,13 +167,13 @@ async def test_unknown_created_identity_still_fails(fake_upstream, tmp_path):
 
 
 @pytest.mark.parametrize("reason", ["max_output_tokens", "content_filter"])
-async def test_incomplete_never_replays_a_tool_already_delivered(
+async def test_incomplete_discards_a_tool_announced_before_terminal(
         fake_upstream, tmp_path, reason):
     observed = await exchange(fake_upstream, tmp_path, incomplete(reason=reason),
                               stream=True, prefix=True)
     assert_incomplete(observed, stream=True)
-    assert observed["effect"] == "call-committed\n"
-    assert sum(e["type"] == "response.output_item.done" for e in observed["events"]) == 1
+    assert observed["effect"] == ""
+    assert not any(e["type"] == "response.output_item.done" for e in observed["events"])
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])

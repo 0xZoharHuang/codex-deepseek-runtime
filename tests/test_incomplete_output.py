@@ -87,8 +87,8 @@ async def test_incomplete_real_loopback_preserves_native_error_contract(fake_ups
                 if stream:
                     frames=[json.loads(line[6:]) for line in (await response.text()).splitlines() if line.startswith('data: ')]
                     assert frames[-1]['type']=='response.incomplete'
-                    assert frames[-1]['response']==terminal['response']
-                    assert sum(frame['type']=='response.output_item.done' for frame in frames)==int(prior_done)
+                    assert frames[-1]['response']=={**terminal['response'],'output':[]}
+                    assert not any(frame['type']=='response.output_item.done' for frame in frames)
                     assert not any(frame['type'] in {'response.failed','response.completed'} for frame in frames)
                 else:assert await response.json()==terminal['response']
         assert store.db.execute('SELECT status FROM receipts').fetchall()==[('incomplete',)]

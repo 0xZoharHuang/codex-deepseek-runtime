@@ -513,31 +513,84 @@ def test_resolved_aliases_keep_rpc_and_terminal_evidence_inside_exact_roots(tmp_
     with pytest.raises(SystemExit,match='escaped'):rpc.regression_roots(alias(own),{'evidence_roots':[str(own)]},{'gates':[{'exit':0,'log':'tui.log'}]})
 
 
-def recovery_fixture(root):
+def recovery_fixture(root, *, commit_boundary=False):
     import sqlite3
     root.mkdir()
     metadata,native,_=installed();answer='{"marker":"RECOVERY_NATIVE","value":437}'
     retry={'threadId':'thread','willRetry':True,'error':{'message':'controlled fault'}}
     item={'type':'agentMessage','text':answer};receipt=[['adapter_error','deepseek','resp_controlled_fault','structured output is not JSON'],['completed','deepseek','real-request',None]]
+    if commit_boundary:
+        answer='RECOVERY_NATIVE';item['text']=answer
+        failure=json.dumps({'event_type':'response.failed','error_code':'server_error'})
+        receipt=[['failed','deepseek','resp_controlled_fault',failure,'official_default',200],
+                 ['completed','deepseek','real-request',None,'official_default',200]]
     observed={'thread':'thread','answer':answer,'answer_valid':True,'items':[item],'native_retry_errors':[retry],'client_tool_executions':[]}
     events=[{'method':'error','params':retry},{'method':'item/completed','params':{'threadId':'thread','item':item}},
             {'method':'turn/completed','params':{'threadId':'thread','turn':{'status':'completed'}}}]
     files={'request-bodies.json':[{'input':[]},{'input':[{'name':'cx_native_continuation_context'}]}],
            'receipts.json':receipt,'observed.json':observed,'events-1.json':events,'launch-1.json':{'entry_sha256':'native'}}
+    if commit_boundary:
+        source={'input':[{'type':'message','role':'user'}],'tools':[{'type':'openrouter:web_search'}],
+                'provider':{'only':['deepseek']}}
+        files['request-bodies.json']=[source,source]
+        files['native-request-bodies.json']=[{'input':source['input']}]*2
     for name,value in files.items():(root/name).write_text(json.dumps(value),encoding='utf-8')
     (root/'client-requests.jsonl').write_text('{"method":"turn/start","id":1}\n',encoding='utf-8')
     with closing(sqlite3.connect(root/'state.sqlite')) as db, db:
         db.execute('CREATE TABLE receipts(status TEXT, provider TEXT, response_id TEXT, detail TEXT, started INTEGER)')
-        db.executemany('INSERT INTO receipts VALUES(?,?,?,?,?)',[row+[index] for index,row in enumerate(receipt)])
+        if commit_boundary:
+            db.execute('ALTER TABLE receipts ADD COLUMN route_reason TEXT')
+            db.execute('ALTER TABLE receipts ADD COLUMN upstream_status INTEGER')
+            db.executemany('INSERT INTO receipts VALUES(?,?,?,?,?,?,?)',[
+                row[:4]+[index]+row[4:] for index,row in enumerate(receipt)])
+        else:
+            db.executemany('INSERT INTO receipts VALUES(?,?,?,?,?)',[row+[index] for index,row in enumerate(receipt)])
     artifact={'kind':'schema','installation':metadata,'target':native['target'],'native_manifest':native,
               'entry_sha256':metadata['console_script_sha256'],'native_binary_sha256':'native','controller_optimize':0,
               'verifier_sha256':{name:acceptance.sha(ROOT/name) for name in ['verify_protocol_recovery.py','verify_live.py','install.py','windows_acceptance_setup.py','qa_workspace.py']}}
     proof={key:value for key,value in observed.items() if key!='items'}
     proof.update(kind='schema',installation=metadata,target=native['target'],passed=True,verifier_and_artifact_unchanged=True,
                  requests=2,receipts=receipt,continuation_context_observed=True)
+    if commit_boundary:
+        boundary='completed_response_boundary_v1'
+        artifact.update(kind='provider-server-error',recovery_contract=boundary)
+        proof.pop('continuation_context_observed')
+        proof.update(kind='provider-server-error',recovery_contract=boundary,retry_inputs_unchanged=True,
+                     official_route_preserved=True,hosted_web_search_preserved=True)
     proof['evidence_sha256']={name:acceptance.sha(root/name) for name in [*files,'client-requests.jsonl','state.sqlite']}
     (root/'artifact.json').write_text(json.dumps(artifact),encoding='utf-8');(root/'verdict.json').write_text(json.dumps(proof),encoding='utf-8')
     return metadata,native,artifact,proof
+
+
+@pytest.mark.parametrize('change',['none','native_history','upstream_history','hosted_search','route_reason','contract'])
+def test_protocol_recovery_checks_the_failed_stream_commit_boundary(tmp_path,change):
+    import sqlite3
+    root=tmp_path/'recovery';metadata,native,artifact,proof=recovery_fixture(root,commit_boundary=True)
+
+    def edit(name,callback):
+        path=root/name
+        rows=json.loads(path.read_text(encoding='utf-8'));callback(rows)
+        path.write_text(json.dumps(rows),encoding='utf-8')
+        proof['evidence_sha256'][name]=acceptance.sha(path)
+        return rows
+
+    if change=='native_history':
+        edit('native-request-bodies.json',lambda rows:rows[-1]['input'].append({'type':'reasoning','id':'rs_fault'}))
+    elif change=='upstream_history':
+        edit('request-bodies.json',lambda rows:rows[-1]['input'].append({'type':'reasoning','id':'rs_fault'}))
+    elif change=='hosted_search':
+        edit('request-bodies.json',lambda rows:rows[-1].__setitem__('tools',[]))
+    elif change=='route_reason':
+        proof['receipts']=edit('receipts.json',lambda rows:rows[-1].__setitem__(4,'operator_default/deepseek'))
+        with closing(sqlite3.connect(root/'state.sqlite')) as db, db:
+            db.execute("UPDATE receipts SET route_reason='operator_default/deepseek' WHERE started=1")
+        proof['evidence_sha256']['state.sqlite']=acceptance.sha(root/'state.sqlite')
+    elif change=='contract':
+        proof.pop('recovery_contract')
+    (root/'verdict.json').write_text(json.dumps(proof),encoding='utf-8')
+    if change=='none':assert acceptance.validate_protocol_recovery(root,metadata,native)['passed']
+    else:
+        with pytest.raises(SystemExit):acceptance.validate_protocol_recovery(root,metadata,native)
 
 
 @pytest.mark.parametrize('change',['none','installation','target','native_manifest','native_binary','entry','optimized','verifier_missing',

@@ -36,7 +36,8 @@ OAUTH_EXECUTION_SOURCES={'run_acceptance.py','install.py','verify_independent_au
                          'credential_acceptance.py','process_acceptance.py','verify_live.py','windows_acceptance_setup.py','qa_workspace.py'}
 TERMINAL_EXECUTION_SOURCES={'run_acceptance.py','install.py','verify_tui_audit.py','verify_tui_interrupt.py',
                             'terminal_acceptance.py','credential_acceptance.py','process_acceptance.py','verify_live.py','windows_acceptance_setup.py','qa_workspace.py'}
-RECOVERY_KINDS={'undeclared-tool','schema','schema-multiple','schema-tool-final','schema-tool-before-terminal','schema-overflow'}
+RECOVERY_KINDS={'undeclared-tool','schema','schema-multiple','schema-tool-final','schema-tool-before-terminal',
+                'schema-overflow','provider-server-error'}
 NATIVE_FAULT_KINDS={'truncated','tcp-reset','auth401','auth403','effect-before','effect-after','effect-worker'}
 INSTALLATION_PATH_FIELDS={'release_id','release_environment','source','native_package','console_script_sha256'}
 INSTALLATION_CONTENT_FIELDS={'source_id','source_sha256','adapter_source_sha256','model_catalog_sha256',
@@ -248,6 +249,11 @@ def validate_protocol_recovery(path,installation,native):
     require(artifact.get('target')==proof.get('target')==native['target'] and artifact.get('native_manifest')==native,
             'Protocol recovery target/native manifest differs')
     require(proof.get('kind')==artifact.get('kind') and proof['kind'] in RECOVERY_KINDS,'Protocol recovery kind differs')
+    contract=artifact.get('recovery_contract')
+    require(contract==proof.get('recovery_contract') and contract in {None,'completed_response_boundary_v1'},
+            'Protocol recovery stream boundary differs')
+    server_error=proof['kind']=='provider-server-error'
+    require(not server_error or contract is not None,'Provider server error requires a response commit boundary')
     require(artifact.get('entry_sha256')==installation['console_script_sha256'] and
             artifact.get('native_binary_sha256')==native['files']['bin/codex.exe' if native['target']=='x86_64-pc-windows-msvc' else 'bin/codex'],
             'Protocol recovery launcher/native binary differs')
@@ -257,23 +263,48 @@ def validate_protocol_recovery(path,installation,native):
     events_paths=list(path.glob('events-*.json'));launch_paths=list(path.glob('launch-*.json'))
     require(len(events_paths)==len(launch_paths)==1,'Protocol recovery must have exactly one native session')
     names={'request-bodies.json','receipts.json','observed.json','client-requests.jsonl','state.sqlite',events_paths[0].name,launch_paths[0].name}
+    if contract is not None:names.add('native-request-bodies.json')
     require(set(proof.get('evidence_sha256',{}))==names,'Protocol recovery raw evidence inventory differs')
     for name,digest in proof['evidence_sha256'].items():require(sha(path/name)==digest,'Protocol recovery raw evidence changed: '+name)
     launch=load(launch_paths[0]);require(launch.get('entry_sha256')==artifact['native_binary_sha256'],
                                     'Protocol recovery did not launch the pinned native binary')
     requests=load(path/'request-bodies.json');receipts=load(path/'receipts.json');observed=load(path/'observed.json');events=load(events_paths[0])
+    columns='status,provider,response_id,detail'
+    if contract is not None:columns+=',route_reason,upstream_status'
     with closing(sqlite3.connect((path/'state.sqlite').resolve().as_uri()+'?mode=ro',uri=True)) as db, db:
-        require([list(row) for row in db.execute('SELECT status,provider,response_id,detail FROM receipts ORDER BY started')]==receipts,
+        require([list(row) for row in db.execute(f'SELECT {columns} FROM receipts ORDER BY started')]==receipts,
                 'Protocol recovery provider receipts differ from raw state')
     require(type(proof.get('requests')) is int and len(requests)==len(receipts)==proof['requests'] and len(requests)>=2,
             'Protocol recovery request/receipt counts differ')
-    require(receipts[0][0]=='adapter_error' and receipts[-1][0]=='completed' and receipts[0][2]=='resp_controlled_fault'
+    require(receipts[0][0]==('failed' if server_error else 'adapter_error') and receipts[-1][0]=='completed' and receipts[0][2]=='resp_controlled_fault'
             and receipts[-1][2] and receipts[-1][2]!='resp_controlled_fault'
-            and (proof['kind']=='undeclared-tool' or 'structured output' in (receipts[0][3] or '')),
+            and (server_error or proof['kind']=='undeclared-tool' or 'structured output' in (receipts[0][3] or '')),
             'Protocol recovery lacks a rejected controlled fault and real completed request')
     require(receipts==proof.get('receipts'),'Protocol recovery summary receipts differ')
-    context=any(any(item.get('name')=='cx_native_continuation_context' for item in req.get('input',[]) if isinstance(item,dict)) for req in requests[1:])
-    require(context and proof.get('continuation_context_observed') is True,'Protocol recovery continuation context missing')
+    if contract is None:
+        context=any(any(item.get('name')=='cx_native_continuation_context' for item in req.get('input',[]) if isinstance(item,dict)) for req in requests[1:])
+        require(context and proof.get('continuation_context_observed') is True,'Protocol recovery continuation context missing')
+    else:
+        native_requests=load(path/'native-request-bodies.json')
+        require(len(native_requests)==len(requests) and proof.get('retry_inputs_unchanged') is True,
+                'Protocol recovery native request evidence differs')
+        for series in (native_requests,requests):
+            first=series[0].get('input')
+            require(isinstance(first,list) and first and all(request.get('input')==first for request in series[1:]),
+                    'Failed response changed the native or upstream retry input')
+        require(receipts[-1][5]==200 and all(row[1]==receipts[0][1] and row[4]==receipts[0][4] for row in receipts),
+                'Protocol recovery changed provider or route during retry')
+        if server_error:
+            failure=json.loads(receipts[0][3])
+            require(receipts[0][5]==200 and failure.get('error_code')=='server_error'
+                    and failure.get('event_type')=='response.failed','Protocol recovery did not observe the injected provider failure')
+            require(proof.get('official_route_preserved') is True and all(
+                row[1]=='deepseek' and row[4]=='official_default' for row in receipts),
+                'Protocol recovery did not stay on the ordinary official route')
+            require(proof.get('hosted_web_search_preserved') is True and all(
+                request.get('provider',{}).get('only')==['deepseek'] and any(
+                    tool.get('type')=='openrouter:web_search' for tool in request.get('tools',[])) for request in requests),
+                'Protocol recovery did not carry official hosted web search across retry')
     retries=[event['params'] for event in events if event.get('method')=='error' and event.get('params',{}).get('willRetry')]
     require(retries and retries==proof.get('native_retry_errors')==observed.get('native_retry_errors'),'Protocol recovery lacks matching native retry events')
     thread=observed.get('thread');require(thread and thread==proof.get('thread'),'Protocol recovery thread differs')
@@ -288,7 +319,7 @@ def validate_protocol_recovery(path,installation,native):
     answers=[item.get('text','') for item in items if item.get('type')=='agentMessage'];answer=answers[-1] if answers else ''
     require(answer==proof.get('answer')==observed.get('answer') and proof.get('answer_valid') is True and observed.get('answer_valid') is True,
             'Protocol recovery answer summary differs from native messages')
-    try:valid=answer.strip()=='RECOVERY_NATIVE' if proof['kind']=='undeclared-tool' else json.loads(answer)=={'marker':'RECOVERY_NATIVE','value':437}
+    try:valid=answer.strip()=='RECOVERY_NATIVE' if server_error or proof['kind']=='undeclared-tool' else json.loads(answer)=={'marker':'RECOVERY_NATIVE','value':437}
     except (TypeError,ValueError):valid=False
     require(valid,'Protocol recovery final answer is invalid')
     return proof

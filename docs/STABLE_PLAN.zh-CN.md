@@ -1,5 +1,7 @@
 # CDS 按平台安装、升级与回滚方案
 
+v0.7.20 沿用三平台原生包，更新 CDS 网关的流式提交边界。部署时按新发行的源码和既有原生归档校验新入口，在自己的部署窗口切换。旧线程可从原 CDS home 和 UUID 续接。更新前已写入的失败流残项继续按原有历史路由规则处理。[v0.7.20 验收与升级](../reports/releases/0.7.20/README.md)
+
 v0.7.19 使用 Windows P42，Linux 和 macOS 继续使用各自的 P35 原生归档。Windows 集成方先在独立安装根验收，再于部署窗口为原 CDS home 切换入口，按原 UUID 恢复会话。PowerShell 7 和 Windows PowerShell 5.1 沿用原生运行时的选择顺序。旧版 P41 可用于滚回上一发布版本。[v0.7.19 验收与升级](../reports/releases/0.7.19/README.md) · [各平台安装步骤](../README.md#安装并运行)
 
 已有格式 2 图片缓存的旧 home 升级时，先让所有原生进程和网关自然退出，再用新入口运行 `codex-deepseek runtime image-cache-format --to 3`。回到 v0.6.15 时，先用新入口运行 `codex-deepseek runtime image-cache-format --to 2`，再切回旧入口。[格式迁移、回滚和失败处理](image-cache-formats.zh-CN.md) · [v0.7.0 实测回执](../reports/releases/0.7.0/README.md)

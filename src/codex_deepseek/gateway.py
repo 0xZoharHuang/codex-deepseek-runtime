@@ -37,6 +37,13 @@ from .image_transport import ImageTransportError,PayloadBudgetExceeded,FileOpera
 from .platforms import private_fd, private_directory, replace_file
 
 UPSTREAM = "https://openrouter.ai/api/v1/responses"
+SSE_EVENT_MAX_BYTES = 96 * 1024 * 1024
+# Allow large item frames and their repeated terminal snapshot. This bound is
+# independent of the stricter opaque replay evidence budget.
+COMPLETION_BUFFER_MAX_BYTES = 3 * SSE_EVENT_MAX_BYTES
+OPAQUE_REPLAY_MAX_BYTES = 8 * 1024 * 1024
+BUFFERED_PROGRESS_INTERVAL = 30
+BUFFERED_PROGRESS = encode_sse({"type": "response.in_progress"})
 # Exact aliases and endpoint tag/display names verified by the fixed model's
 # OpenRouter catalog. Omitted/null observations remain unknown, not route proof.
 _OBSERVED_MODELS = frozenset({
@@ -277,7 +284,7 @@ def front_access_logger(trace_source):
     return FrontAccessLogger
 
 
-async def sse_events(content, max_event_bytes=96 * 1024 * 1024):
+async def sse_events(content, max_event_bytes=SSE_EVENT_MAX_BYTES):
     """Parse byte chunks, including large records, split UTF-8 and all SSE line endings."""
     data = []
     decoder = codecs.getincrementaldecoder('utf-8-sig')()
@@ -867,21 +874,30 @@ class Gateway:
                 await deliver('prepare', request)
                 held = None
                 held_bytes = 0
+                opaque_start = None
                 opaque_terminal = False
+                last_write = time.monotonic()
                 async for original in sse_events(upstream.content):
                     if opaque_terminal:
                         raise ProtocolError('Provider sent an event after opaque response completion')
-                    reject_credential_response_id(original.get("response") if isinstance(original, dict) else None)
+                    if not isinstance(original, dict):
+                        raise ProtocolError("SSE data must contain an event object")
+                    reject_credential_response_id(original.get("response"))
                     trace_upstream_event(original)
-                    kind = original.get("type") if isinstance(original, dict) else None
-                    opaque = opaque_items(original)
+                    kind = original.get("type")
+                    unsuccessful = kind in {"response.failed", "response.incomplete", "error"}
+                    opaque = opaque_items(original) if not unsuccessful else []
                     if opaque:
                         if payload['provider']['only'][0] not in ROUTE_PREFIXES:
                             raise ProtocolError('Opaque reasoning output is unsupported on the selected DeepSeek route')
                         if kind == 'response.completed' and any(item.get('id') not in events.done for item in opaque):
                             raise ProtocolError('Streamed opaque reasoning lacks response.output_item.done evidence')
-                        if held is None:
-                            held = []
+                        if opaque_start is None:
+                            opaque_start = held_bytes
+                    # Native persists and dispatches on item.done. Hold the entire
+                    # suffix so a later added/delta cannot overtake that item.
+                    if held is None and (opaque or kind == 'response.output_item.done'):
+                        held = []
                     if kind in {"response.failed", "error"}:
                         failure_detail = provider_failure_diagnostic(original)
                     if kind == "response.failed":
@@ -895,37 +911,53 @@ class Gateway:
                     if kind != "error":
                         check_observed_identity(observed, kind, failed=kind == "response.failed",
                                                 incomplete=kind == "response.incomplete")
-                    for event in structured.events(original):
-                        normalized_events = events.transform(event)
-                        frames = [encode_sse(item) for item in normalized_events]
-                        if held is not None and events.terminal and events.status == 'failed':
-                            failure = normalized_events[-1]
-                            failure['response']['output'] = []
-                            frames = [encode_sse(failure)]
-                        elif held is not None:
+                    # A failed response cannot publish structured-message previews
+                    # either. Preserve the provider's actual terminal classification.
+                    upstream_events = [original] if unsuccessful else structured.events(original)
+                    for event in upstream_events:
+                        normalized = events.transform(event)
+                        if events.terminal and events.status != 'completed':
+                            terminal = normalized[-1]
+                            terminal['response']['output'] = []
+                            normalized = [terminal]
+                            held = None
+                        elif held is None and any(item['type'] == 'response.output_item.done' for item in normalized):
+                            # The transformer also synthesizes done events for
+                            # terminal-only output and prepends custom tool frames.
+                            held = []
+                        frames = [encode_sse(item) for item in normalized]
+                        if held is not None:
                             held_bytes += sum(map(len, frames))
-                            if held_bytes > 8 * 1024 * 1024:
+                            if opaque_start is not None and held_bytes - opaque_start > OPAQUE_REPLAY_MAX_BYTES:
                                 raise ProtocolError('Opaque response exceeds the replay evidence budget')
+                            if held_bytes > COMPLETION_BUFFER_MAX_BYTES:
+                                raise ProtocolError('Response exceeds the uncommitted output budget')
                             held.extend(frames)
                             if not events.terminal:
+                                if frames and time.monotonic() - last_write >= BUFFERED_PROGRESS_INTERVAL:
+                                    # A parseable no-op keeps native SSE alive on
+                                    # active long tails while preserving item order.
+                                    await deliver('write', BUFFERED_PROGRESS)
+                                    last_write = time.monotonic()
                                 continue
-                            if events.status != 'completed' or not any(
-                                item.get('encrypted_content') for item in events.done.values()
-                            ):
-                                raise ProtocolError('Opaque reasoning lacks a completed native replay boundary')
-                            # The terminal is not authoritative until the full
-                            # transport body, including compressed integrity, ends.
-                            events.opaque_credential = captured_key
-                            events.opaque_replay_identity = self.replay_identity
-                            opaque_terminal = True
-                            continue
+                            if opaque_start is not None:
+                                if not any(item.get('encrypted_content') for item in events.done.values()):
+                                    raise ProtocolError('Opaque reasoning lacks a completed native replay boundary')
+                                # Keep the stricter opaque transport integrity and EOF gate.
+                                events.opaque_credential = captured_key
+                                events.opaque_replay_identity = self.replay_identity
+                                opaque_terminal = True
+                                continue
+                            frames = held
                         if events.terminal:
-                            # The receipt describes the upstream model result;
-                            # native logs remain authoritative for tool effects.
+                            # Persist replay evidence before any committed item can
+                            # reach native history, including if delivery then fails.
                             self.store.finish(receipt, events.status, status, events,
                                               json.dumps(failure_detail) if failure_detail is not None else None)
                         for frame in frames:
                             await deliver('write', frame)
+                        if frames:
+                            last_write = time.monotonic()
                         if events.terminal:
                             await deliver('write_eof')
                             return response
