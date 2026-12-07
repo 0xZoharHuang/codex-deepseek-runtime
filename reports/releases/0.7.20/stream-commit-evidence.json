@@ -110,5 +110,18 @@
         }
       }
     }
+  },
+  "regression": {
+    "windows_hosted": {
+      "run": 47763872399,
+      "passed": 247,
+      "skipped": 0,
+      "native_archive_reused": true
+    },
+    "macos_local": {
+      "passed": 3792,
+      "skipped": 70
+    },
+    "linux_macos_installed_run": 47763798569
   }
 }
