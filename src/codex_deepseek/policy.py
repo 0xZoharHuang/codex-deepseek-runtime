@@ -3,6 +3,7 @@ from pathlib import Path
 from .platforms import paths_overlap
 import tomllib
 
+from . import official
 from .protocol import MODEL, ProtocolError
 
 PROVIDER_ID='deepseek_runtime'
@@ -20,10 +21,10 @@ def isolated_path(path: Path) -> Path:
     return value
 
 
-def bindings(provider: dict, catalog: Path, home=None) -> dict:
-    result={'model':MODEL,'model_provider':PROVIDER_ID,'model_catalog_json':str(catalog),
+def bindings(provider: dict, catalog: Path, home=None, *, model=MODEL) -> dict:
+    result={'model':model,'model_provider':PROVIDER_ID,'model_catalog_json':str(catalog),
             'model_providers.deepseek_runtime':provider,
-            'memories.extract_model':MODEL,'memories.consolidation_model':MODEL}
+            'memories.extract_model':model,'memories.consolidation_model':model}
     if home:result.update(sqlite_home=str(home),log_dir=str(home/'log'))
     return result
 
@@ -68,6 +69,9 @@ def check_cli(arguments,expected):
         if token=='--':break
         if token in {'--oss','--local-provider'} or token.startswith('--local-provider='):
             raise ProtocolError('This dedicated entrypoint pins DeepSeek; selecting another local model provider is incompatible with that binding')
+        if expected.get("model") == official.PRO and (
+            token in {"--image", "-i"} or token.startswith(("--image=", "-i"))):
+            raise ProtocolError("deepseek-v4-pro is text-only. Use --platform deepseek-flash for images")
         assignment=None;model=None
         if token.split("=", 1)[0] in {"--enable", "--disable"}:
             option, separator, feature = token.partition("=")
@@ -86,7 +90,5 @@ def check_cli(arguments,expected):
         elif token.startswith('-m') and not token.startswith('--') and len(token)>2:model=token[2:]
         if assignment and '=' in assignment:
             key,value=assignment.split('=',1);check_value(key.strip(),config_value(value),expected)
-        if model is not None and model!=MODEL:raise ProtocolError('This dedicated entrypoint uses the pinned DeepSeek model')
+        if model is not None and model!=expected.get("model", MODEL):raise ProtocolError('This dedicated entrypoint uses the pinned DeepSeek model')
         index+=1
-
-

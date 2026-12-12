@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from . import official
 from .protocol import PROVIDER, STRUCTURED_PROVIDER, SERIAL_PROVIDER, PEER_HOSTED_PROVIDER
 from .image_transport import _open_private_file, _private_file_stat, _strict_json, ImageTransportError
 from .platforms import file_lock, private_directory, private_fd, replace_file
@@ -24,6 +25,9 @@ PEER_HOSTED_ALLOWED = frozenset({PEER_HOSTED_PROVIDER, SERIAL_PROVIDER})
 
 
 def validate(value):
+    if (isinstance(value, dict) and isinstance(value.get("platform_model"), str)
+            and type(value.get("schema")) is int and value == official.policy(value["platform_model"])):
+        return dict(value)
     if (not isinstance(value, dict) or not {"schema", "ordinary_default_provider"} <= set(value)
             or set(value) - {"schema", "ordinary_default_provider", "peer_hosted_provider", "ordinary_fallback_provider"}
             or type(value["schema"]) is not int or value["schema"] != 1
@@ -62,6 +66,11 @@ def load(home):
 
 
 def _load(home):
+    model = official.selected_model()
+    official.check_home(Path(home), model)
+    if model:
+        value = official.policy(model)
+        return {"policy": value, "sha256": digest(value), "source_sha256": None, "revision": "platform"}
     path = Path(home).absolute() / "provider-state" / FILENAME
     before = _private_file_stat(path, missing=True)
     if before is None:
@@ -85,6 +94,8 @@ def _load(home):
             or common(before) != common(opened) or common(after) != common(current)):
         raise ValueError("Provider policy changed during its read")
     value = validate(_strict_json(raw))
+    if "platform_model" in value:
+        raise ValueError("Use --platform and a separate CDS home for direct access")
     source = hashlib.sha256(raw).hexdigest()
     revision = hashlib.sha256(json.dumps([_identity(current), source], separators=(",", ":")).encode()).hexdigest()
     return {"policy": value, "sha256": digest(value), "source_sha256": source, "revision": revision}

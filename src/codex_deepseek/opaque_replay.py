@@ -1,4 +1,4 @@
-"""Lossless replay of completed reasoning items on their original OpenRouter route."""
+"""Lossless replay of completed reasoning items on their original model and provider route."""
 from dataclasses import dataclass, field
 import hmac
 import json
@@ -6,11 +6,14 @@ import os
 from pathlib import Path
 import re
 
+from . import official
 from .protocol import MODEL, PROVIDER, STRUCTURED_PROVIDER, ProtocolError
 
 MAX_ITEM_BYTES = 1024 * 1024
 PREFIX = 'opaque-reasoning-v1:'
-ROUTE_PREFIXES = {PROVIDER: PREFIX, STRUCTURED_PROVIDER: 'opaque-reasoning-v2:'}
+PLATFORM_ROUTES = {official.route(model): model for model in official.MODELS}
+ROUTE_PREFIXES = {PROVIDER: PREFIX, STRUCTURED_PROVIDER: 'opaque-reasoning-v2:',
+                  **dict.fromkeys(PLATFORM_ROUTES, PREFIX)}
 IDENTITY_ENV = 'CODEX_DEEPSEEK_REPLAY_IDENTITY_KEY'
 IDENTITY_RECORD = 'opaque-replay-identity-v1'
 IDENTITY_PREFIX = 'opaque-reasoning-v3:'
@@ -88,11 +91,19 @@ def has_legacy_history(db):
     return db.execute("SELECT 1 FROM adapter_metadata WHERE key GLOB 'opaque-reasoning-v[12]:*' LIMIT 1").fetchone() is not None
 
 
+def _valid_item_id(item_id, provider):
+    if not isinstance(item_id, str):
+        return False
+    if provider in PLATFORM_ROUTES:
+        return official.ITEM_ID.fullmatch(item_id) is not None
+    return item_id.startswith("rs_")
+
+
 def _binding(item, credential, provider, *, output=False, identity=None):
     ciphertext = item.get('encrypted_content')
     item_id = item.get('id')
-    if (item.get('type') != 'reasoning' or not isinstance(item_id, str)
-            or not item_id.startswith('rs_') or not isinstance(ciphertext, str) or not ciphertext
+    if (item.get('type') != 'reasoning' or not _valid_item_id(item_id, provider)
+            or not isinstance(ciphertext, str) or not ciphertext
             or len(ciphertext) > MAX_ITEM_BYTES):
         raise ProtocolError('Opaque output is not a replayable DeepSeek reasoning item')
     summary = _parts(item.get('summary'), {'summary_text'}, wire=output)
@@ -103,7 +114,8 @@ def _binding(item, credential, provider, *, output=False, identity=None):
         if output and not any(part['type'] == 'reasoning_text' for part in content):
             content = None
     prefix = ROUTE_PREFIXES[provider] if identity is None else IDENTITY_PREFIX
-    binding = _encode([prefix, MODEL, provider, item_id, summary, content, ciphertext])
+    model = PLATFORM_ROUTES.get(provider, MODEL)
+    binding = _encode([prefix, model, provider, item_id, summary, content, ciphertext])
     if len(binding) > 2 * MAX_ITEM_BYTES:
         raise ProtocolError('Opaque reasoning exceeds its replay bounds')
     key = credential.encode() if identity is None else identity.key
@@ -162,6 +174,8 @@ def remember_completed(db, credential, receipt_id, output, *, identity=None):
 def _find_proofs(item, db, credential, identity=None):
     proofs = {}
     for provider in ROUTE_PREFIXES:
+        if not _valid_item_id(item.get("id"), provider):
+            continue
         # Legacy evidence with the present transport credential remains readable
         # only after the caller passes the independent profile identity gate.
         for signer in (None, identity) if identity is not None else (None,):
@@ -211,6 +225,8 @@ def _restore_item(item, db, credential, identity):
 
 def migrate_legacy_item(db, item, legacy_key, identity):
     """Seal only an item with an exact verified pre-upgrade HMAC."""
+    item = dict(item)
+    official.restore_item_ids([item])
     proofs = _find_proofs(item, db, legacy_key)
     if not proofs:
         return False
@@ -239,6 +255,10 @@ def verified_history(inputs, db, credential, *, omit_official=False, identity=No
 
 
 def require_route(payload, provider):
+    if provider in PLATFORM_ROUTES:
+        if payload.get("model") == PLATFORM_ROUTES[provider] and "provider" not in payload:
+            return
+        raise ProtocolError("Opaque reasoning requires the original DeepSeek Platform model")
     if payload.get('model') == MODEL and payload['provider']['only'] == [provider]:
         return
     if provider == PROVIDER:

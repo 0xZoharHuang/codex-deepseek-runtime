@@ -17,6 +17,7 @@ import tempfile
 
 import aiohttp
 
+from . import official
 from .gateway import Gateway, Store
 from .state import migrate_searches
 from .protocol import MODEL, PROVIDER, SERIAL_PROVIDER, STRUCTURED_PROVIDER, PEER_HOSTED_PROVIDER
@@ -27,7 +28,7 @@ from .arguments import command_index, app_server_command
 from .native_http import NativeTransport
 from .isolation import check_attachment, check_daemon_package, bind_remote, check_home_ipc
 from .platforms import WINDOWS, EXE, executable, console_entry, private_fd, private_directory, private_runtime_home, install_signals, replace_file
-from .credentials import SERVICE, credential, setup_key
+from .credentials import SERVICE, credential, setup_key, search_credential
 from .processes import identity
 
 NATIVE_VERSION = "0.164.0-alpha.7"
@@ -59,6 +60,9 @@ def native_environment(home,token,binary, *, install_shims=True, port=None):
         if environment.get(name):environment[name]=str(isolated_path(Path(environment[name])))
     environment.update(CODEX_HOME=str(home),CODEX_DEEPSEEK_HOME=str(home),
                        CODEX_DEEPSEEK_POLICY_HOME=str(home),CODEX_DEEPSEEK_BRIDGE_TOKEN=token)
+    model = official.selected_model()
+    if model:
+        environment[official.MODEL_ENV] = model
     if port is not None:
         environment['CODEX_DEEPSEEK_BRIDGE_PORT']=str(port)
         # The authenticated loopback provider is local IPC. Some native HTTP
@@ -151,17 +155,18 @@ def catalog() -> dict:
     return json.loads(path.read_text(encoding='utf-8'))
 
 
-def overrides(port: int, *, standalone_web_search=False) -> list[str]:
-    provider = ('{name="DeepSeek via OpenRouter",base_url="http://127.0.0.1:' + str(port) +
+def overrides(port: int, *, standalone_web_search=False, model=MODEL, catalog_file=None) -> list[str]:
+    name = "DeepSeek via OpenRouter" if model == MODEL else "DeepSeek Platform"
+    provider = ('{name="' + name + '",base_url="http://127.0.0.1:' + str(port) +
                 '/v1",env_key="CODEX_DEEPSEEK_BRIDGE_TOKEN",wire_api="responses",supports_websockets=false,'
                 + ('supports_standalone_web_search=true,' if standalone_web_search else '')
                 + 'capabilities={remote_compaction="unsupported"}}')
     pairs = {
-        "model_provider": json.dumps("deepseek_runtime"), "model": json.dumps(MODEL),
-        "model_catalog_json": json.dumps(str(catalog_path())),
+        "model_provider": json.dumps("deepseek_runtime"), "model": json.dumps(model),
+        "model_catalog_json": json.dumps(str(catalog_file or catalog_path())),
         "model_providers.deepseek_runtime": provider,
-        "memories.extract_model": json.dumps(MODEL),
-        "memories.consolidation_model": json.dumps(MODEL),
+        "memories.extract_model": json.dumps(model),
+        "memories.consolidation_model": json.dumps(model),
         "sqlite_home": json.dumps(str(Path(os.environ.get('CODEX_DEEPSEEK_HOME',str(data_root()/'codex-home'))).expanduser().resolve())),
         "log_dir": json.dumps(str(Path(os.environ.get('CODEX_DEEPSEEK_HOME',str(data_root()/'codex-home'))).expanduser().resolve()/'log')),
     }
@@ -236,7 +241,7 @@ def _verified_generation(generation, response_id, selected, ordinary_provider, f
     return True
 
 
-async def doctor(key: str, gateway, store, home, *, native_binary: Path) -> int:
+async def doctor(key: str | None, gateway, store, home, *, native_binary: Path) -> int:
     """Probe the actual native runtime, then verify its billed provider receipt."""
     work=home/'provider-state/doctor-work'
     private_directory(work)
@@ -264,6 +269,15 @@ async def doctor(key: str, gateway, store, home, *, native_binary: Path) -> int:
             or not isinstance(row[0],str) or not row[0]):
         raise RuntimeError('Native connectivity probe failed; no successful model/provider receipt was established')
     response_id,policy,selected,_=row
+    platform_model = gateway.metadata.get('platform_model')
+    if platform_model:
+        verified = selected == official.route(platform_model) and answer.strip() == "CONNECTED"
+        print(json.dumps({"status": "connected" if verified else "provider_verification_failed",
+                          "provider": selected, "model": platform_model, "native_thread": thread,
+                          "response_id": response_id, "echo_exact_match": answer.strip() == "CONNECTED",
+                          "provider_verification": "direct HTTPS Responses completion with matching model",
+                          "fallbacks": False}, indent=2))
+        return 0 if verified else 1
     transport=NativeTransport('https://openrouter.ai/api/v1/responses',binary=executable(native_binary.parent,'codex-http-transport'))
     try:generation,verification=await generation_receipt(transport,key,response_id,policy or 'default')
     finally:await transport.close()
@@ -288,24 +302,28 @@ async def doctor(key: str, gateway, store, home, *, native_binary: Path) -> int:
 
 
 async def run(arguments: list[str]) -> int:
-    if arguments[:2] == ['runtime', 'image-budget']:
+    platform_model = official.selected_model()
+    if arguments[:2] == ['runtime', 'image-budget'] and not platform_model:
         # Pure offline diagnostic: before home IPC, Store, native or provider startup.
         from .image_budget import image_budget_command
         return image_budget_command(arguments[2:])
+    root = data_root()
+    runtime_home = isolated_path(Path(os.environ.get("CODEX_DEEPSEEK_HOME", str(root / "codex-home"))))
+    official.check_home(runtime_home, platform_model)
+    if (platform_model and arguments[:1] == ["runtime"]
+            and arguments[1:] not in (["doctor"], ["status"]) and arguments[1:2] != ["replay"]):
+        raise ValueError("Use runtime status, doctor or replay migrate with a DeepSeek Platform home")
     if arguments==['status']:arguments=['runtime','status']
     if arguments[:2]==['runtime','provider']:
         from .provider_config import command
-        home=isolated_path(Path(os.environ.get('CODEX_DEEPSEEK_HOME',str(data_root()/'codex-home'))))
-        return await asyncio.to_thread(command,home,arguments[2:])
+        return await asyncio.to_thread(command, runtime_home, arguments[2:])
     if arguments[:2]==['runtime','thread']:
         # Local pin bookkeeping only: no Store owner, native or provider startup.
         from .thread_routes import command as thread_command
-        home=isolated_path(Path(os.environ.get('CODEX_DEEPSEEK_HOME',str(data_root()/'codex-home'))))
-        return await asyncio.to_thread(thread_command,home,arguments[2:])
+        return await asyncio.to_thread(thread_command, runtime_home, arguments[2:])
     if arguments[:2] == ['runtime', 'replay']:
         from .replay_migration import command as replay_command
-        home = isolated_path(Path(os.environ.get('CODEX_DEEPSEEK_HOME', str(data_root()/'codex-home'))))
-        return await asyncio.to_thread(replay_command, home, arguments[2:])
+        return await asyncio.to_thread(replay_command, runtime_home, arguments[2:])
     image_operations={'image-status':'status','image-cleanup':'cleanup','image-reconcile-uploads':'reconcile-uploads','image-reconcile-calls':'reconcile-calls','image-cache-format':'migrate-format'}
     is_format_command=arguments[:2]==['runtime','image-cache-format']
     if is_format_command and arguments[2:] not in (['--to','2'],['--to','3']):
@@ -315,8 +333,6 @@ async def run(arguments: list[str]) -> int:
     if is_image_command and not is_format_command and arguments[2:] and arguments[1]!='image-cleanup':raise RuntimeError('--all-unpinned is only for image-cleanup')
     if arguments[:1]==['runtime'] and not is_image_command and arguments[1:] not in (['status'],['doctor']):
         raise RuntimeError('Runtime management commands: runtime status, runtime doctor, runtime setup-key, runtime provider status/set, runtime image-budget, runtime image-cache-format --to 2|3. Native doctor remains available as doctor.')
-    root = data_root()
-    runtime_home = isolated_path(Path(os.environ.get("CODEX_DEEPSEEK_HOME", str(root / "codex-home"))))
     if is_image_command:
         from .image_provider import maintenance_command,load_image_config
         state_root=runtime_home/'provider-state'
@@ -337,10 +353,14 @@ async def run(arguments: list[str]) -> int:
         binary=native()
         process=await asyncio.create_subprocess_exec(str(binary),*arguments,env=native_environment(runtime_home,'',binary,install_shims=False))
         return await process.wait()
+    if platform_model and not search_credential():
+        raise ValueError("DeepSeek Platform requires DEEPSEEK_API_KEY or Windows credential ai.codex.deepseek.platform")
     # Match the installer's inheriting Windows container; private data is below runtime_home.
     if root.resolve().is_relative_to(runtime_home):private_runtime_home(runtime_home)
     root.mkdir(parents=True, exist_ok=True, mode=0o777 if WINDOWS else 0o700)
     private_runtime_home(runtime_home)
+    catalog_file = official.bind_home(runtime_home, platform_model, catalog_path())
+    model = platform_model or MODEL
     from .web_config import ensure_browser
     arguments=bind_remote(arguments,check_attachment(arguments,runtime_home))
     # This invocation uses one immutable native package. Verify it once here;
@@ -349,11 +369,12 @@ async def run(arguments: list[str]) -> int:
     check_daemon_package(arguments,runtime_home,binary)
     store = Store(runtime_home / 'provider-state' / 'adapter.sqlite')
     try:
-        migrate_searches(root / 'adapter.sqlite', runtime_home, store)
-        async with ProviderService(runtime_home,catalog_path(),native_binary=binary,owner=store.owner) as gateway:
+        if not platform_model:
+            migrate_searches(root / 'adapter.sqlite', runtime_home, store)
+        async with ProviderService(runtime_home, catalog_file, native_binary=binary, owner=store.owner) as gateway:
             standalone_search = gateway.metadata.get('standalone_web_search', False)
-            values = dict(arg.split('=',1) for arg in overrides(gateway.port, standalone_web_search=standalone_search)[1::2])
-            expected = bindings(tomllib.loads('value='+values['model_providers.deepseek_runtime'])['value'],catalog_path(),runtime_home)
+            values = dict(arg.split('=',1) for arg in overrides(gateway.port, standalone_web_search=standalone_search, model=model, catalog_file=catalog_file)[1::2])
+            expected = bindings(tomllib.loads('value='+values['model_providers.deepseek_runtime'])['value'], catalog_file, runtime_home, model=model)
             if standalone_search:
                 expected["features.standalone_web_search"] = True
             check_cli(arguments,expected)
@@ -373,7 +394,14 @@ async def run(arguments: list[str]) -> int:
                 finally:
                     if temporary is not None:temporary.unlink(missing_ok=True)
             if arguments == ["runtime","doctor"]:
-                return await doctor(credential(), gateway, store, runtime_home,native_binary=binary)
+                return await doctor(None if platform_model else credential(), gateway, store, runtime_home, native_binary=binary)
+            if arguments == ["runtime","status"] and platform_model:
+                print(json.dumps({"native": str(binary), "version": NATIVE_VERSION, "model": model,
+                                  "provider": official.PROVIDER, "endpoint": official.URL,
+                                  "web_search_backend": "deepseek-standalone", "fallbacks": False,
+                                  "state": str(store.path), "runtime_home": str(runtime_home),
+                                  "release_environment": sys.prefix, "model_catalog": str(catalog_file)}, indent=2))
+                return 0
             if arguments == ["runtime","status"]:
                 print(json.dumps({"native": str(binary), "version": NATIVE_VERSION, "model": MODEL,
                                   "provider": gateway.metadata["ordinary_default_provider"],
@@ -414,6 +442,8 @@ async def run(arguments: list[str]) -> int:
                     prefix = ""
                     if os.environ.get("CODEX_DEEPSEEK_HOME"):
                         prefix = "CODEX_DEEPSEEK_HOME=" + shlex.quote(str(runtime_home)) + " "
+                    if platform_model:
+                        prefix += official.MODEL_ENV + "=" + platform_model + " "
                     print("\nDeepSeek 独立环境的恢复命令：" + prefix + "codex-deepseek resume --last\n"
                           "原生提示中的 codex 命令应通过 codex-deepseek 执行，以保持与 App 隔离。", file=sys.stderr)
                 return code
@@ -435,6 +465,7 @@ async def run(arguments: list[str]) -> int:
 def main() -> None:
     arguments = sys.argv[1:]
     try:
+        arguments = official.select_profile(arguments, data_root())
         if arguments in (["setup-key"],["runtime","setup-key"]):
             raise SystemExit(setup_key())
         raise SystemExit(asyncio.run(run(arguments)))

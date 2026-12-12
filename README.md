@@ -1,14 +1,38 @@
 # Codex CLI + DeepSeek
 
-CDS 把原生 Codex CLI 连接到 OpenRouter 上的固定 DeepSeek 模型。你可以直接在终端工作，也可以让另一个 agent 通过原生 `exec` 或 `app-server` 使用它。文件修改、工具执行、审批、沙箱、会话恢复和子智能体都由 Codex runtime 负责。每份 CDS 安装有独立的入口、凭据和会话目录。
+CDS 让原生 Codex CLI 使用 DeepSeek。默认走 OpenRouter 的固定快照，也可选择 DeepSeek Platform 官方直连。你可以直接在终端工作，也可以让另一个 agent 通过原生 `exec` 或 `app-server` 使用它。文件修改、工具执行、审批、沙箱、会话恢复和子智能体都由 Codex runtime 负责。每份 CDS 安装有独立的入口、凭据和会话目录。
 
-安装时按平台固定源码 tag，使用该 tag 的清单选择原生包。当前发行版包含图片缓存格式 3、按图并发与显式安全回滚。Windows 使用 P42 原生组件，Linux 和 macOS 沿用各自的 P35 组件。维护版修复并行工具历史、子智能体消息和中断推理回放。0.7.5 补充上游错误的有限安全诊断，并统一保护失败正文、header、generation 候选和异常信息中的已知凭据，范围见[维护说明](reports/releases/0.7.5/README.md)；0.7.4 的输出边界修复见[原始说明](reports/releases/0.7.4/README.md)；上一维护版见[0.7.3](reports/releases/0.7.3/README.md)；既有发布与验收记录见 [v0.7.2](reports/releases/0.7.2/README.md)，[v0.7.1](reports/releases/0.7.1/README.md)、[v0.7.0](reports/releases/0.7.0/README.md) 与 [v0.6.15](reports/releases/0.6.15/README.md) 作为历史发布记录保留。[各平台使用与升级方案](docs/STABLE_PLAN.zh-CN.md)
+## 选择模型
 
-| 平台 | 源码 tag（对应平台 Release 开放后使用） | 适用环境与版本记录 |
+| 用途 | 入口 | 图片 | 凭据 |
+| --- | --- | --- | --- |
+| 沿原路由恢复已有任务 | `codex-deepseek` | 支持 | OpenRouter |
+| 官方直连，处理截图、图表、工具返回的图片 | `codex-deepseek --platform deepseek-flash` | 支持 | DeepSeek Platform |
+| 官方直连，纯文本任务 | `codex-deepseek --platform deepseek-v4-pro` | 仅文本 | DeepSeek Platform |
+
+把 `--platform` 放在所有原生参数之前。直连时请求发送至 `https://api.deepseek.com/responses`，联网搜索使用官方 Alpha Search。直连每个模型有独立的会话、网关和模型目录。官方模型名称会随服务端升级，OpenRouter 入口固定为 `deepseek/deepseek-v4.1-flash-1017`。
+
+macOS 和 Linux 从进程环境读取 `DEEPSEEK_API_KEY`。Windows 读取当前用户的 Generic 凭据 `ai.codex.deepseek.platform`。在准备好相应凭据后执行以下命令（Windows 使用 `codex-deepseek.exe`）。
+
+```sh
+codex-deepseek --platform deepseek-flash runtime status
+codex-deepseek --platform deepseek-flash runtime doctor
+codex-deepseek --platform deepseek-flash exec --image screen.png -- "检查截图中的错误"
+codex-deepseek --platform deepseek-flash resume --last
+codex-deepseek --platform deepseek-v4-pro app-server
+```
+
+`runtime doctor` 会发起付费探测。宿主可改用 `CODEX_DEEPSEEK_PLATFORM_MODEL` 设置相同的模型 ID。默认直连目录为安装根下的 `platform/<model>`。如设置了 `CODEX_DEEPSEEK_HOME`，请为每个直连模型指定全新专用目录。恢复时沿用原模型和目录。更换凭据前请检查[回放身份迁移](#key配置与-codex-app-隔离)，并保留原安装到冷恢复验证完成。原有 OpenRouter 用户继续使用原入口。
+
+直连模型请求使用内联图片，遵循[官方图片限制](https://api-docs.deepseek.com/zh-cn/guides/vision/)。OpenRouter Files、手工切换 OpenRouter 提供方和失败转移只适用于 OpenRouter。官方直连遇到不支持的强制串行工具约束会明确报错。部署、诊断和验收见 [0.8.0 版本说明](reports/releases/0.8.0/README.md)。
+
+| 平台 | 源码 tag（对应平台 Release 开放后使用） | 原生构建 |
 | --- | --- | --- |
-| Windows x86_64 | `v0.7.22` | [P42 Windows 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/tag/v0.7.19)。 |
-| Linux x86_64 GNU | `v0.7.22` | Ubuntu 24.04 / WSL，沿用 [v0.6.10 的 P35 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/tag/v0.6.10)。 |
-| macOS Apple Silicon | `v0.7.22` | 沿用 [native-macos-p35 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/tag/native-macos-p35)。 |
+| Windows x86_64 | `v0.8.0` | P43 |
+| Linux x86_64 GNU | `v0.8.0` | P43，Ubuntu 24.04 / WSL |
+| macOS Apple Silicon | `v0.8.0` | P43 |
+
+## 历史版本
 
 Windows 的官方 Alpha Search 凭据从当前员工的 Windows Generic 凭据 `ai.codex.deepseek.platform` 读取。OpenRouter 仍使用独立目标 `ai.codex.deepseek.openrouter`。Linux 和 macOS 继续使用 `DEEPSEEK_API_KEY`。[v0.7.22 部署与回读](reports/releases/0.7.22/README.md)
 
@@ -64,7 +88,7 @@ Windows 管理员可以为现有普通用户的 CDS home 运行原生 `sandbox s
              +--> 会话、恢复、压缩、队列、目标、后台进程
              +--> Code Mode、Skills、Hooks、MCP、子智能体
              |
-             +--> 模型请求 --> 协议适配 --> 原生 HTTP --> OpenRouter
+             +--> 模型请求 --> 协议适配 --> 原生 HTTP --> OpenRouter / DeepSeek Platform
              |                  ^                           |
              |                  |                           v
              +<-- 模型事件/工具调用 <--------------------- DeepSeek
@@ -72,7 +96,7 @@ Windows 管理员可以为现有普通用户的 CDS home 运行原生 `sandbox s
              +--> 原生 MCP --> codex_web --> 实际网页 / PDF
 ```
 
-适配层处理请求和事件格式、提供方选择、系统凭据与进程通信。它不另建 agent loop，不替原生 runtime 调度工具、审批命令或管理子智能体；协议失败、重试及已执行工具结果的保留仍走原生机制。联网搜索使用 OpenRouter Exa；打开网页、页内查找和跟随链接通过随包提供的 MCP 文档读取器完成。
+适配层处理请求和事件格式、提供方选择、系统凭据与进程通信。它不另建 agent loop，不替原生 runtime 调度工具、审批命令或管理子智能体；协议失败、重试及已执行工具结果的保留仍走原生机制。官方直连使用 Alpha Search，默认 OpenRouter 配置可使用托管搜索。打开网页、页内查找和跟随链接通过随包提供的 MCP 文档读取器完成。
 
 这里的“等价”指**固定版本 Codex CLI 的本地 runtime 机制**。DeepSeek 的代码质量、推理水平和模态能力由模型决定；OpenAI 的云服务及账户权益需要相应服务，换模型不会获得这些权益。
 
@@ -80,7 +104,7 @@ Windows 管理员可以为现有普通用户的 CDS home 运行原生 `sandbox s
 
 ## 支持范围与验收状态
 
-固定基线是 Codex CLI **`0.164.0-alpha.7`** / `fe136d4e70ef2b5bbed40a2d22b3aabf267796d3`，模型固定为 **`deepseek/deepseek-v4.1-flash-1017`**。这是上游预发布 runtime；不用会自行变化的 `latest` 模型别名。
+固定基线是 Codex CLI **`0.164.0-alpha.7`** / `fe136d4e70ef2b5bbed40a2d22b3aabf267796d3`。这是上游预发布 runtime。各入口和模型见上表。
 
 Linux 的既有实际宿主包括 Ubuntu 24.04 GNU / WSL、普通 Linux UID。包保留 glibc、OpenSSL 3、libcap 的运行条件及捆绑 bwrap。平台、CPU、安装源码身份和未来 Codex 版本分别验证，不相互替代。
 
@@ -92,18 +116,20 @@ Linux 的既有实际宿主包括 Ubuntu 24.04 GNU / WSL、普通 Linux UID。�
 
 ## 安装并运行
 
-先在发行页确认本平台的 v0.7.22 可用，再按上表获取固定 tag 的源码。安装器会校验平台、构建配方、工具链、归档摘要和完整文件清单。正常安装无需编译 Rust。
+先在发行页确认本平台的 v0.8.0 可用，再按上表获取固定 tag 的源码。安装器会校验平台、构建配方、工具链、归档摘要和完整文件清单。正常安装无需编译 Rust。
 
 已有任务继续使用自己的不可变入口。并行验证或升级先用新目录及下文 --no-activate，当前任务完成后再切换，不覆盖正在使用的启动器、profile 或 sandbox 目录。
 
-准备 Git、独立 Python 3.11+ 和有可用额度的 OpenRouter key。不要使用 Codex App 或 ChatGPT App 内置的 Python。安装器下载当前平台的固定原生归档，检查 SHA-256 和完整文件清单，然后建立独立 Python 环境；正常使用不需要编译 Rust。
+准备 Git、独立 Python 3.11+ 和相应平台的 API 凭据。不要使用 Codex App 或 ChatGPT App 内置的 Python。安装器下载当前平台的固定原生归档，检查 SHA-256 和完整文件清单，然后建立独立 Python 环境；正常使用不需要编译 Rust。
+
+下面按默认 OpenRouter 入口演示。使用官方直连时，安装完成后直接执行上方直连命令，跳过 OpenRouter 的凭据设置。
 
 ### macOS
 
 在终端执行：
 
 ```sh
-git clone --branch v0.7.22 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.8.0 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 cd codex-deepseek
 python3 --version
 python3 install.py
@@ -121,7 +147,7 @@ codex-deepseek
 使用同样的源码和安装器。先确保 Python 能创建 venv，并已安装 OpenSSL 3 与 libcap 的运行库。桌面登录会话如需系统存储 key，还需要提供 `secret-tool` 的 `libsecret-tools` 和已解锁的 Secret Service。
 
 ```sh
-git clone --branch v0.7.22 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.8.0 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 cd codex-deepseek
 python3 --version
 python3 install.py
@@ -139,7 +165,7 @@ codex-deepseek
 以下 `python` 应指向自行安装的**原生 Windows Python**；它和 WSL 中的 Linux 安装是两套环境。优先在正常交互式 Windows 登录中设置凭据。
 
 ```powershell
-git clone --branch v0.7.22 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.8.0 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 Set-Location codex-deepseek
 python --version
 python install.py
@@ -158,19 +184,19 @@ Windows 安装升级会同步更新已有且校验为本项目管理的 `cds.exe
 
 ### 下载受限或并行验证版本
 
-检出 v0.7.22 后，下载该 tag 的平台清单所指定的原生归档。手工传入清单时，目标平台和原生构建配方仍须匹配当前源码，归档须匹配清单中的 SHA-256。
+检出 v0.8.0 后，下载该 tag 的平台清单所指定的原生归档。手工传入清单时，目标平台和原生构建配方仍须匹配当前源码，归档须匹配清单中的 SHA-256。
 
-| 平台 | v0.7.22 内的清单 | 本地应提供的归档 |
+| 平台 | v0.8.0 内的清单 | 本地应提供的归档 |
 | --- | --- | --- |
-| Windows x86_64 | [Windows 清单](native/runtime-x86_64-pc-windows-msvc.json) | [P42 Windows 归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.7.19/codex-deepseek-native-0.7.19-x86_64-pc-windows-msvc.tar.gz) |
-| Linux x86_64 GNU | [Linux 清单](native/runtime-x86_64-unknown-linux-gnu.json) | [v0.6.10 Linux 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.6.10/codex-deepseek-native-0.6.10-x86_64-unknown-linux-gnu.tar.gz) |
-| macOS Apple Silicon | [macOS 清单](native/runtime.json) | [native-macos-p35 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/native-macos-p35/codex-native-aarch64-apple-darwin-p35.tar.gz) |
+| Windows x86_64 | [Windows 清单](native/runtime-x86_64-pc-windows-msvc.json) | [P43 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.8.0/codex-deepseek-native-0.8.0-x86_64-pc-windows-msvc.tar.gz) |
+| Linux x86_64 GNU | [Linux 清单](native/runtime-x86_64-unknown-linux-gnu.json) | [P43 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.8.0/codex-deepseek-native-0.8.0-x86_64-unknown-linux-gnu.tar.gz) |
+| macOS Apple Silicon | [macOS 清单](native/runtime.json) | [P43 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.8.0/codex-deepseek-native-0.8.0-aarch64-apple-darwin.tar.gz) |
 
 ```powershell
-python install.py --native-archive "C:\verified\codex-deepseek-native-0.7.19-x86_64-pc-windows-msvc.tar.gz"
+python install.py --native-archive "C:\verified\codex-deepseek-native-0.8.0-x86_64-pc-windows-msvc.tar.gz"
 ```
 
-Linux 和 macOS 同样从 v0.7.22 源码运行 `python3 install.py --native-archive <本平台归档>`。归档名中的旧版本是原生资产的发行版本，安装后的 CDS 版本由源码 tag 决定。使用 `--wheelhouse <目录>` 时，安装器仍会检查 Python 依赖的固定散列。
+Linux 和 macOS 同样从 v0.8.0 源码运行 `python3 install.py --native-archive <本平台归档>`。使用 `--wheelhouse <目录>` 时，安装器仍会检查 Python 依赖的固定散列。
 
 `--root <新安装目录> --no-activate` 保留当前命令入口，但仍会初始化新目录中的 `codex-home`。并行验证应使用此前不存在的新 root 和独立 home。直接运行不可变入口时，要显式设置相应 `CODEX_DEEPSEEK_HOME`；Windows 也可使用交付时已绑定 home 的绝对入口。不要假定通用入口会覆盖继承的 home 设置。
 
@@ -178,7 +204,7 @@ Linux 和 macOS 同样从 v0.7.22 源码运行 `python3 install.py --native-arch
 
 ## Key、配置与 Codex App 隔离
 
-优先使用 `runtime setup-key`。系统存储名称为 `ai.codex.deepseek.openrouter`，账户为 `default`。启动进程中的 `OPENROUTER_API_KEY` 如已设置，会优先于系统存储；SSH/CI 应由自己的秘密管理系统注入，不要把 key 写进命令参数、仓库或配置文件。
+OpenRouter 入口优先使用 `runtime setup-key`。系统存储名称为 `ai.codex.deepseek.openrouter`，账户为 `default`。启动进程中的 `OPENROUTER_API_KEY` 如已设置，会优先于系统存储；SSH/CI 应由自己的秘密管理系统注入，不要把 key 写进命令参数、仓库或配置文件。
 
 macOS/Linux 需要临时输入一次 key 而不落盘时，可用独立 Python 隐藏读取，再启动 CLI；示例中的命令行本身不含 key：
 
@@ -317,7 +343,7 @@ codex-deepseek doctor
 | 原生产物或缓存摘要不符 | 保留异常文件，重新取得匹配版本的源码和归档，交给安装器验证；不要关闭摘要检查。 |
 | Linux 缺少动态库或 venv | 安装与系统匹配的 glibc/OpenSSL 3/libcap 运行库及 Python venv 支持；当前验证目标是 Ubuntu 24.04 GNU。 |
 | Linux/WSL 仅在活跃负载下状态检查超时 | 保留导入、函数、父进程等待和 guest RAM/PSI 证据；Windows 空闲 RAM 不等于 guest 有余量，不先延长 timeout 或修改数据库。见[资源压力诊断](docs/linux-resource-pressure.zh-CN.md)。 |
-| 模型未宣告 Code Mode 元数据的提醒 | 原生提醒不会据此禁用工具，纯文本完成也不能证明工具运行。不要为消警强填 catalog 的 tool_mode，否则可能覆盖 profile 的 Direct 选择。[条件、选择顺序及真工具验证方法](docs/code-mode-metadata-warning.zh-CN.md)。 |
+| Code Mode 启动提醒 | `does not advertise Code Mode support` 出现时核对原生包和模型目录是否配套。`Under-development features enabled` 是独立的实验功能提示。保留 profile 的 Direct、混合和仅 Code Mode 选择。[提示来源与原生验证方法](docs/code-mode-metadata-warning.zh-CN.md)。 |
 | `Reconnecting... undeclared tool` | 核对本次实际声明的工具集合与调用路径；目录、历史或 Code Mode 内的工具名不代表顶层已开放。保持工具白名单，参见[受控原生重试记录](reports/protocol/undeclared-tool-retry-20261025.json)。该记录覆盖一次未知调用前后已执行工具的保留，不承诺模型再次发出新操作时的业务幂等。 |
 | 修改网络/凭据环境后提示已有运行者 | 结束该 home 的工作与 daemon，或换一个独立 home；避免新旧环境混在同一进程中。 |
 | 子任务 DNS 失败 / `curl` 退出 6 / HTTP 000 | 先核对实际子任务网络策略；宿主能解析不等于沙箱能联网，也不能据此断言远端宕机。见[诊断指引](skills/cds/references/diagnostics-and-verification.md#shell-network-errors-do-not-prove-a-remote-outage)。 |

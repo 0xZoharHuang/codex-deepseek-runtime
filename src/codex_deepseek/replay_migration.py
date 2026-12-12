@@ -9,7 +9,8 @@ import sys
 
 import zstandard
 
-from .credentials import credential
+from . import official
+from .credentials import credential, search_credential
 from .image_transport import ImageTransportError, _linked_path, _open_private_file, _private_file_stat, _strict_json
 from .opaque_replay import IDENTITY_ENV, IDENTITY_PREFIX, ReplayIdentity, ensure_replay_identity, migrate_legacy_item
 from .platforms import file_lock, sqlite_filename
@@ -188,9 +189,10 @@ def command(home, arguments):
     if '--prompt-previous-key' in arguments:
         if not sys.stdin.isatty():
             raise ValueError('The previous key prompt requires an interactive terminal')
-        legacy_key = getpass.getpass('Previous OpenRouter API key (not saved): ')
+        label = 'DeepSeek Platform' if official.selected_model() else 'OpenRouter'
+        legacy_key = getpass.getpass(f'Previous {label} API key (not saved): ')
     else:
-        legacy_key = credential()
+        legacy_key = search_credential() if official.selected_model() else credential()
     try:
         report = migrate(home, legacy_key)
     except ImageTransportError:

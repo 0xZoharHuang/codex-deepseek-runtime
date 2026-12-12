@@ -8,11 +8,12 @@ from aiohttp import web
 
 from .error_privacy import _http_error_diagnostic, error_body_fallback, response_headers, sensitive_http_value
 from .native_http import NativeTransport, network_policy
+from . import official
 from .protocol import MODEL
 
 
 UPSTREAM = 'https://api.deepseek.com/alpha/search'
-DIRECT_MODEL = 'deepseek-flash'
+DIRECT_MODEL = official.FLASH
 _OPENROUTER_KEY = re.compile(r'sk-or-v1-[0-9a-fA-F]{64}', re.I)
 _COMMAND_FIELDS = {
     'search_query': ('q',),
@@ -49,10 +50,11 @@ def _visible_input(value):
     return items
 
 
-def _prepare(body):
+def _prepare(body, platform_model=None):
     if not isinstance(body, dict) or not isinstance(body.get('id'), str) or not body['id']:
         raise ValueError('Standalone search requires the native session ID')
-    if body.get('model') not in (MODEL, DIRECT_MODEL):
+    allowed = (platform_model,) if platform_model else (MODEL, DIRECT_MODEL)
+    if body.get('model') not in allowed:
         raise ValueError('Standalone search requires the pinned DeepSeek model')
     commands = body.get('commands')
     if not isinstance(commands, dict):
@@ -68,7 +70,7 @@ def _prepare(body):
                 or any(not isinstance(operation.get(field), str) for field in fields)
                 for operation in operations):
             raise ValueError('Invalid standalone search operation')
-    result = {'id': body['id'], 'model': DIRECT_MODEL, 'commands': commands}
+    result = {'id': body['id'], 'model': platform_model or DIRECT_MODEL, 'commands': commands}
     if body.get('input') is not None:
         result['input'] = _visible_input(body['input'])
     if 'settings' in body:
@@ -88,7 +90,8 @@ def _error(message, status, code):
 
 
 class AlphaSearch:
-    def __init__(self, credential_source, *, native_http_binary=None, metadata_path=None):
+    def __init__(self, credential_source, *, native_http_binary=None, metadata_path=None, platform_model=None):
+        self.platform_model = platform_model
         self.credential_source = credential_source
         self.transport = NativeTransport(UPSTREAM, binary=native_http_binary, metadata_path=metadata_path)
 
@@ -98,7 +101,7 @@ class AlphaSearch:
     async def handle(self, request):
         """Handle a native request already authenticated by the gateway."""
         try:
-            payload = _prepare(await request.json())
+            payload = _prepare(await request.json(), self.platform_model)
             policy = network_policy(request.headers)
         except (ValueError, TypeError, RecursionError) as error:
             detail = str(error) if type(error) is ValueError else ''

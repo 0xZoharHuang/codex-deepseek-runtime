@@ -9,6 +9,7 @@ import logging
 import re
 from dataclasses import dataclass
 from typing import Any
+from . import official
 from .protocol_errors import ProtocolError
 from .native_context import validate_native_runtime_context
 from .formats import parser as format_parser, validate as validate_format
@@ -331,7 +332,7 @@ class Registry:
             "text": INTERRUPTED_CONTEXT_PREFIX + json.dumps(items, ensure_ascii=False),
         }]}
 
-    def history(self, items: list[dict], *, opaque_replay=False) -> list[dict]:
+    def history(self, items: list[dict], *, opaque_replay=False, platform=False) -> list[dict]:
         self.peer_history_bindings = []
         peer_history_items = []
         result = []
@@ -430,6 +431,22 @@ class Registry:
             elif kind not in {'message','reasoning','function_call_output'}:
                 raise ProtocolError(f'Unsupported native history item type {kind!r}; refusing to silently omit it')
             result.append(item)
+        projected = result if platform else self._openrouter_continuation(result, context_positions)
+        # Trace-only provenance follows object identity after all index shifts.
+        if peer_history_items:
+            by_identity = {id(mapped): (native_id, digest, mapped)
+                           for native_id, digest, mapped in peer_history_items}
+            for index, item in enumerate(projected):
+                binding = by_identity.get(id(item))
+                if binding is not None and item is binding[2]:
+                    self.peer_history_bindings.append({
+                        "native_item_id": binding[0],
+                        "native_peer_sha256": binding[1],
+                        "prepared_input_index": index,
+                    })
+        return projected
+
+    def _openrouter_continuation(self, result, context_positions):
         trailing_start = len(result)
         while trailing_start:
             # A completed native context delivery is not an assistant prefill.
@@ -473,18 +490,6 @@ class Registry:
             raise ProtocolError('Unpaired opaque reasoning cannot be converted to continuation text')
         if interrupted:
             projected.insert(0, self.interrupted_context(interrupted))
-        # Trace-only provenance follows object identity after all index shifts.
-        if peer_history_items:
-            by_identity = {id(mapped): (native_id, digest, mapped)
-                           for native_id, digest, mapped in peer_history_items}
-            for index, item in enumerate(projected):
-                binding = by_identity.get(id(item))
-                if binding is not None and item is binding[2]:
-                    self.peer_history_bindings.append({
-                        "native_item_id": binding[0],
-                        "native_peer_sha256": binding[1],
-                        "prepared_input_index": index,
-                    })
         return projected
 
     def output(self, original: dict, *, final=True) -> dict:
@@ -623,9 +628,58 @@ def redact_provider_failure(value, credential):
     return redact_error_value(value, credential)
 
 
+def _platform_request(result, model, registry):
+    """Keep native tool encodings and reasoning content; omit router-only controls."""
+    if "provider" in result:
+        raise ProtocolError("DeepSeek Platform cannot select an OpenRouter provider")
+    if any(tool["type"] != "function" for tool in result["tools"]):
+        raise ProtocolError("DeepSeek Platform requires native standalone web search")
+    if result.get("include") not in (None, [], ["reasoning.encrypted_content"]):
+        raise ProtocolError("Unsupported DeepSeek Platform include option")
+    for field in ("prompt_cache_retention", "safety_identifier", "stream_options"):
+        if result.pop(field, None) is not None:
+            raise ProtocolError(f"DeepSeek Platform does not support {field}")
+    for field in ("include", "prompt_cache_key", "metadata", "store"):
+        result.pop(field, None)
+
+    # The original freeform exec contract describes raw JS. The Platform
+    # function schema adds exactly one JSON wrapper, never new outer tools.
+    code = registry.by_identity.get((None, "exec"))
+    if code and code.kind == "custom" and code.wire in registry.active:
+        contract = (
+            "This function is Codex Code Mode. Call exec with one JSON argument named input "
+            "containing JavaScript source. Every tools.* method in its reference is nested "
+            "in the JavaScript VM. Invoke it inside exec using text(await tools.method(arguments)). "
+            "Only the names in the outer function list are directly callable."
+        )
+        for tool in result["tools"]:
+            if tool["name"] == code.wire:
+                tool["parameters"]["properties"]["input"]["description"] = contract
+                tool["description"] = tool["description"].replace(
+                    "Accepts raw JavaScript source text, not JSON, quoted strings, or markdown code fences.",
+                    "The input property must contain raw JavaScript source text.")
+        result["instructions"] = (result.get("instructions") or "") + "\n\n" + contract
+    if result.get("service_tier") not in (None, "default", "auto"):
+        raise ProtocolError("Unsupported DeepSeek Platform service tier")
+    result.pop("service_tier", None)
+    if not isinstance(result.get("input"), list):
+        return
+    for item in result["input"]:
+        if item.get("type") == "reasoning" and item.get("summary") and not item.get("content"):
+            raise ProtocolError("DeepSeek Platform requires original reasoning content")
+        if item.get("type") == "openrouter:web_search":
+            raise ProtocolError("OpenRouter search history belongs to another route")
+        if model == official.PRO:
+            for field in ("content", "output"):
+                parts = item.get(field)
+                if isinstance(parts, list) and any(part.get("type") == "input_image" for part in parts):
+                    raise ProtocolError("deepseek-v4-pro is text-only. Use a deepseek-flash profile for images")
+
+
 def prepare(body: dict, search_store: Any = None, *, ordinary_default_provider: str = PROVIDER,
             peer_hosted_provider: str = PEER_HOSTED_PROVIDER,
-            native_headers: Any = None, opaque_replay: bool = False) -> tuple[dict, Registry]:
+            native_headers: Any = None, opaque_replay: bool = False,
+            platform_model: str | None = None) -> tuple[dict, Registry]:
     """Pin the model/provider and convert tool schemas and retained tool history together."""
     if not isinstance(ordinary_default_provider, str) or ordinary_default_provider not in {PROVIDER, STRUCTURED_PROVIDER}:
         raise ProtocolError("Unsupported ordinary default provider")
@@ -633,8 +687,10 @@ def prepare(body: dict, search_store: Any = None, *, ordinary_default_provider: 
         raise ProtocolError("Unsupported peer hosted provider")
     if not isinstance(body, dict):
         raise ProtocolError("Responses request must be an object")
-    if body.get("model") != MODEL:
-        raise ProtocolError(f"This installation is pinned to {MODEL}")
+    if platform_model is not None and platform_model not in official.MODELS:
+        raise ProtocolError("Unknown Platform model")
+    if body.get("model") != (platform_model or MODEL):
+        raise ProtocolError(f"This installation is pinned to {platform_model or MODEL}")
     if body.get("store") or body.get("previous_response_id"):
         raise ProtocolError("Use stateless full-history Responses requests")
     if body.get("background"):
@@ -645,6 +701,8 @@ def prepare(body: dict, search_store: Any = None, *, ordinary_default_provider: 
     # DeepSeek always allows parallel generation, but its OpenRouter endpoint does
     # not advertise the optional parameter. Omitting true preserves that behavior.
     serial = result.get("parallel_tool_calls") is False and bool(result.get("tools"))
+    if platform_model and serial:
+        raise ProtocolError("DeepSeek Platform does not enforce parallel_tool_calls=false")
     if not serial:
         result.pop("parallel_tool_calls", None)
     registry = Registry(search_store)
@@ -652,7 +710,10 @@ def prepare(body: dict, search_store: Any = None, *, ordinary_default_provider: 
     if isinstance(result.get("input"), list):
         if any(not isinstance(item, dict) for item in result['input']):
             raise ProtocolError("Responses input items must be objects")
-        result["input"] = registry.history(result["input"], opaque_replay=opaque_replay)
+        if platform_model:
+            official.restore_item_ids(result["input"])
+        result["input"] = registry.history(result["input"], opaque_replay=opaque_replay,
+                                           platform=platform_model is not None)
     validate_native_runtime_context(body, headers=native_headers)
     by_name = {tool.get("name"):tool for tool in result["tools"] if tool.get("name")}
     for tool in registry.discovered:
@@ -758,7 +819,11 @@ def prepare(body: dict, search_store: Any = None, *, ordinary_default_provider: 
         )
         result["text"]={**text,"format":{"type":upstream_format}}
         registry.route_reason='auto_tools_final_schema_validation/'+upstream_format+'/'+registry.route_reason
-    result["provider"] = {"only": [route], "allow_fallbacks": False, "require_parameters": True}
+    if platform_model:
+        registry.route_reason = "platform/" + platform_model
+        _platform_request(result, platform_model, registry)
+    else:
+        result["provider"] = {"only": [route], "allow_fallbacks": False, "require_parameters": True}
     choice = result.get("tool_choice", "auto")
     if isinstance(choice, dict) and choice.get("name"):
         identity = (choice.get("namespace"), choice["name"])

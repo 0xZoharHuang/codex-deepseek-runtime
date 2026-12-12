@@ -24,7 +24,7 @@ import urllib.request
 from .processes import identity,matches,terminate
 from .state import SERVICE_CLIENT_PREFIX
 from .bootstrap import module_command, module_environment
-from . import provider_config
+from . import official, provider_config
 from .credentials import DEEPSEEK_SEARCH_KEY, search_credential
 
 # Windows can cold-load both supervisor and worker from a newly installed
@@ -47,6 +47,10 @@ def code_id(catalog,native_binary=None,home=None,provider_snapshot=None,*,search
         digest.update(b'image-transport-config\0'+(image_config.read_bytes() if image_config.exists() else b'disabled'))
     digest.update(b'credential-environment\0'+hashlib.sha256(os.environ.get('OPENROUTER_API_KEY','').strip().encode()).digest())
     if search_key is _UNREAD_SEARCH_KEY:search_key=search_credential()
+    if policy.get("platform_model") != official.selected_model():
+        raise ValueError("Platform model and gateway policy disagree")
+    if policy.get("platform_model") and not search_key:
+        raise ValueError("DeepSeek Platform requires DEEPSEEK_API_KEY or Windows credential ai.codex.deepseek.platform")
     digest.update(b'search-credential\0'+hashlib.sha256((search_key or '').encode()).digest())
     from .opaque_replay import IDENTITY_ENV
     digest.update(b'replay-identity-environment\0'+hashlib.sha256(os.environ.get(IDENTITY_ENV, '').encode()).digest())
@@ -145,9 +149,11 @@ def healthy(value):
             if 'provider_config_sha256' in value:
                 health=json.load(response)
                 return (health.get('provider')==value.get('ordinary_default_provider')
+                        and (not value.get('platform_model') or health.get('model') == value['platform_model'])
                         and health.get('provider_config_sha256')==value['provider_config_sha256']
                         and health.get('standalone_web_search',False) is value.get('standalone_web_search',False)
-                        and health.get('peer_hosted_provider',provider_config.PEER_HOSTED_PROVIDER)==value.get('peer_hosted_provider',provider_config.PEER_HOSTED_PROVIDER))
+                        and (value.get('platform_model') is not None or
+                             health.get('peer_hosted_provider',provider_config.PEER_HOSTED_PROVIDER)==value.get('peer_hosted_provider',provider_config.PEER_HOSTED_PROVIDER)))
             return True
     except (OSError,ValueError):return False
 
@@ -240,6 +246,7 @@ def _admitted_provider(value):
     policy=provider_config.validate(value.get('provider_config'))
     if (provider_config.digest(policy)!=value.get('provider_config_sha256')
             or policy['ordinary_default_provider']!=value.get('ordinary_default_provider')
+            or policy.get('platform_model') != value.get('platform_model')
             or policy.get('peer_hosted_provider',provider_config.PEER_HOSTED_PROVIDER)!=value.get('peer_hosted_provider',provider_config.PEER_HOSTED_PROVIDER)
             or policy.get('ordinary_fallback_provider')!=value.get('ordinary_fallback_provider')):
         raise RuntimeError('Admitted provider policy metadata is inconsistent')
@@ -269,7 +276,9 @@ async def worker(home,catalog,fd):
                 return json.loads((Path(home)/'provider-state/trace.json').read_text(encoding='utf-8')).get('directory')
             except FileNotFoundError:
                 return None
-        async with Gateway(credential,value['token'],store,json.loads(Path(catalog).read_text(encoding='utf-8')),listen_socket=sock,trace_source=trace_source,native_http_binary=executable(Path(value['native_binary']).parent,'codex-http-transport') if value.get('native_binary') else None,external_port=value['port'] if WINDOWS else None,ordinary_default_provider=provider_snapshot['ordinary_default_provider'],peer_hosted_provider=provider_snapshot.get('peer_hosted_provider'),ordinary_fallback_provider=provider_snapshot.get('ordinary_fallback_provider'),provider_config_sha256=value['provider_config_sha256'],search_key=search_key) as gateway:
+        platform_model = provider_snapshot.get('platform_model')
+        async with Gateway(search_key if platform_model else credential,value['token'],store,json.loads(Path(catalog).read_text(encoding='utf-8')),listen_socket=sock,trace_source=trace_source,native_http_binary=executable(Path(value['native_binary']).parent,'codex-http-transport') if value.get('native_binary') else None,external_port=value['port'] if WINDOWS else None,ordinary_default_provider=provider_snapshot['ordinary_default_provider'],peer_hosted_provider=provider_snapshot.get('peer_hosted_provider'),ordinary_fallback_provider=provider_snapshot.get('ordinary_fallback_provider'),provider_config_sha256=value['provider_config_sha256'],search_key=search_key,
+                           platform_model=platform_model) as gateway:
             if WINDOWS:
                 from .windows_sockets import Receiver
                 receiver=Receiver(gateway,stopped);receiver.start()
@@ -350,6 +359,8 @@ def _supervise(home,catalog,native_binary,provider_snapshot=None):
            'standalone_web_search':search_key is not None,
            'ordinary_default_provider':provider_snapshot['ordinary_default_provider']}
     del search_key
+    if 'platform_model' in provider_snapshot:
+        value['platform_model'] = provider_snapshot['platform_model']
     if 'peer_hosted_provider' in provider_snapshot:value['peer_hosted_provider']=provider_snapshot['peer_hosted_provider']
     if 'ordinary_fallback_provider' in provider_snapshot:value['ordinary_fallback_provider']=provider_snapshot['ordinary_fallback_provider']
     atomic_json(path,value);stopped=False;child=None;idle=time.monotonic();failures=[];retirement=None

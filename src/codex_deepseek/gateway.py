@@ -26,7 +26,7 @@ from .state import Store
 from .request_metadata import native_request_metadata
 from .opaque_replay import (ROUTE_PREFIXES, ReplayIdentity, ensure_replay_identity,
                             has_legacy_history, opaque_items, require_route, verified_history)
-from . import thread_routes
+from . import official, thread_routes
 from .native_http import NativeTransport, NativeRawUnsupported, network_policy
 from .error_privacy import (response_headers, safe_error_body, error_body_fallback, sensitive_http_value,
                             _http_error_diagnostic, safe_error_text, filter_error_headers,
@@ -455,11 +455,20 @@ def _explicit_hosted_opaque_move(current, alternate, provider, note):
 
 
 class Gateway:
-    def __init__(self, key: str, token: str, store: Store, catalog: dict, *, listen_socket=None, trace_source=None, native_http_binary=None, external_port=None, ordinary_default_provider=PROVIDER, peer_hosted_provider=None, ordinary_fallback_provider=None, provider_config_sha256=None, search_key=None):
+    def __init__(self, key: str, token: str, store: Store, catalog: dict, *, listen_socket=None, trace_source=None, native_http_binary=None, external_port=None, ordinary_default_provider=PROVIDER, peer_hosted_provider=None, ordinary_fallback_provider=None, provider_config_sha256=None, search_key=None, platform_model=None):
         from .provider_config import validate, digest
         policy={"schema":1,"ordinary_default_provider":ordinary_default_provider}
         if peer_hosted_provider is not None:policy["peer_hosted_provider"]=peer_hosted_provider
         if ordinary_fallback_provider is not None:policy["ordinary_fallback_provider"]=ordinary_fallback_provider
+        if platform_model is not None:
+            if (not search_key or key != search_key or ordinary_fallback_provider is not None
+                    or ordinary_default_provider != official.PROVIDER or peer_hosted_provider is not None):
+                raise ValueError("Platform requires one dedicated credential and no alternate routes")
+            policy = official.policy(platform_model)
+        elif ordinary_default_provider == official.PROVIDER:
+            raise ValueError("Platform model required")
+        self.platform_model = platform_model
+        self.upstream = official.URL if platform_model else UPSTREAM
         policy=validate(policy)
         expected=digest(policy)
         if provider_config_sha256 is not None and provider_config_sha256!=expected:raise ValueError("Provider snapshot hash mismatch")
@@ -492,15 +501,17 @@ class Gateway:
         if search_key is not None:
             from .alpha_search import AlphaSearch
             metadata = self.store.path.parent/'deepseek-search-native-http.json' if self.store else None
-            self.alpha_search = AlphaSearch(search_key, native_http_binary=native_http_binary,
+            self.alpha_search = AlphaSearch(search_key, native_http_binary=native_http_binary, platform_model=platform_model,
                                             metadata_path=metadata)
         self.external_port = external_port
         self.images = None
         self.image_gc = None
 
     async def __aenter__(self):
-        self.client = NativeTransport(UPSTREAM,binary=self.native_http_binary,metadata_path=self.store.path.parent/'native-http.json' if self.store else None)
+        self.client = NativeTransport(self.upstream,binary=self.native_http_binary,metadata_path=self.store.path.parent/'native-http.json' if self.store else None)
         image_config=load_image_config(self.store.path.parent) if self.store else None
+        if image_config is not None and self.platform_model:
+            raise ValueError("OpenRouter Files cannot be used with a Platform credential")
         if image_config is not None:
             credentials=self.credential_source if callable(self.credential_source) else lambda:self.credential_source
             self.images=ImageProvider(self.store.path.parent,self.client,credentials,image_config)
@@ -556,11 +567,12 @@ class Gateway:
     async def health(self, request):
         if not self.authorized(request):
             return error_response("Unauthorized", 401)
-        return web.json_response({"status": "ready", "model": MODEL, "provider": self.ordinary_default_provider,
+        return web.json_response({"status": "ready", "model": self.platform_model or MODEL, "provider": self.ordinary_default_provider,
                                   "provider_config_sha256": self.provider_config_sha256,
                                   "standalone_web_search": self.alpha_search is not None,
-                                  "structured_provider": STRUCTURED_PROVIDER, "serial_provider": SERIAL_PROVIDER,
-                                  "peer_hosted_provider": self.peer_hosted_provider,
+                                  "structured_provider": self.ordinary_default_provider if self.platform_model else STRUCTURED_PROVIDER,
+                                  "serial_provider": None if self.platform_model else SERIAL_PROVIDER,
+                                  "peer_hosted_provider": None if self.platform_model else self.peer_hosted_provider,
                                   "fallbacks": self.ordinary_fallback_provider is not None,
                                   "ordinary_fallback_provider": self.ordinary_fallback_provider,
                                   "breaker": self.breaker.snapshot() if self.ordinary_fallback_provider else None,
@@ -588,7 +600,7 @@ class Gateway:
         origin, restored, omitted = verified_history(payload['input'], self.store.db, key,
                                                     omit_official=manual_projection,
                                                     identity=self.replay_identity)
-        if origin == STRUCTURED_PROVIDER and payload['provider']['only'] == [PROVIDER]:
+        if not self.platform_model and origin == STRUCTURED_PROVIDER and payload['provider']['only'] == [PROVIDER]:
             pin = thread_routes.get(self.store.db, context)
             if pin == {'provider': PROVIDER, 'origin': 'manual'}:
                 require_route(payload, origin)
@@ -635,6 +647,9 @@ class Gateway:
         return self.ordinary_default_provider, None, False
 
     def _select_route(self, body, headers, context, *, new_turn):
+        if self.platform_model:
+            payload, registry = prepare(body, self.store, platform_model=self.platform_model, native_headers=headers, opaque_replay=True)
+            return payload, registry, False, False
         default = self.ordinary_default_provider
         payload, registry = self._prepare_route(body, headers, default)
         ordinary = _ordinary_route(payload, registry, default)
@@ -696,7 +711,8 @@ class Gateway:
                 if registry.regrouped_tool_history:
                     native_request["regrouped_tool_history"] = registry.regrouped_tool_history
                 receipt = self.store.start(
-                    payload["provider"]["only"][0], context_key=payload.get("prompt_cache_key"),
+                    official.route(self.platform_model) if self.platform_model else payload["provider"]["only"][0],
+                    context_key=body.get("prompt_cache_key"),
                     network_policy=transport_policy, route_reason=registry.route_reason,
                     structured_output_mapping=registry.structured_output_mapping,
                     native_request=native_request, commit=False)
@@ -721,6 +737,7 @@ class Gateway:
         trace = None
         response = None
         events = Events(registry)
+        selected = official.route(self.platform_model) if self.platform_model else payload["provider"]["only"][0]
         status = None
         captured_key = request_key if request_key is not None else self.key
         image_stack=AsyncExitStack();prepared_images=None;image_refs=False;image_started=False
@@ -778,7 +795,15 @@ class Gateway:
         def check_observed_identity(value, phase, **options):
             nonlocal identity_context
             try:
-                validate_observed_identity(value, payload['provider']['only'][0], **options)
+                if self.platform_model:
+                    if isinstance(value, dict) and not options.get("failed"):
+                        actual = value.get("model")
+                        if actual != self.platform_model and (actual is not None or value.get("status") == "completed"):
+                            raise UpstreamIdentityError("DeepSeek Platform returned an incompatible model")
+                        if value.get("provider") not in (None, "deepseek", "DeepSeek"):
+                            raise UpstreamIdentityError("Unexpected DeepSeek Platform provider")
+                    return
+                validate_observed_identity(value, selected, **options)
             except UpstreamIdentityError:
                 status_value = value.get('status') if isinstance(value, dict) else None
                 identity_context = upstream_identity_context(phase, status_value)
@@ -821,7 +846,7 @@ class Gateway:
                     self.images.record(receipt,consumption_status='unknown')
                 upstream_context=self.client.request_raw('POST',UPSTREAM,body=prepared_images.body,content_type='application/json',api_key=captured_key,policy=transport_policy)
             else:
-                upstream_context=self.client.post(UPSTREAM,json=payload,policy=transport_policy,allow_redirects=False,
+                upstream_context=self.client.post(self.upstream,json=payload,policy=transport_policy,allow_redirects=False,
                     headers={'Authorization':'Bearer '+captured_key,'Content-Type':'application/json','X-Title':'Codex DeepSeek Runtime'})
             async with upstream_context as upstream:
                 status = upstream.status
@@ -881,13 +906,15 @@ class Gateway:
                     structured.validate(result)
                     normalized=events.transform({'type':'response.'+result['status'],'response':result})
                     if opaque_items(result):
-                        if result['status'] != 'completed' or payload['provider']['only'][0] not in ROUTE_PREFIXES:
+                        if result['status'] != 'completed' or selected not in ROUTE_PREFIXES:
                             raise ProtocolError('Opaque reasoning requires completion on a supported DeepSeek route')
                         events.opaque_credential = captured_key
                         events.opaque_replay_identity = self.replay_identity
                     result=next(event['response'] for event in reversed(normalized) if event['type']=='response.'+result['status'])
                     self.store.finish(receipt, result.get("status", "completed"), status, events,
                                       json.dumps(failure_detail) if failure_detail is not None else None)
+                    if self.platform_model:
+                        result = official.native_response(result)
                     return web.json_response(result, headers={**transport_headers,"X-Adapter-Request-Id": receipt})
                 response = web.StreamResponse(headers={**transport_headers,"Content-Type": "text/event-stream", "Cache-Control": "no-store",
                                                         "X-Adapter-Request-Id": receipt})
@@ -908,7 +935,7 @@ class Gateway:
                     unsuccessful = kind in {"response.failed", "response.incomplete", "error"}
                     opaque = opaque_items(original) if not unsuccessful else []
                     if opaque:
-                        if payload['provider']['only'][0] not in ROUTE_PREFIXES:
+                        if selected not in ROUTE_PREFIXES:
                             raise ProtocolError('Opaque reasoning output is unsupported on the selected DeepSeek route')
                         if kind == 'response.completed' and any(item.get('id') not in events.done for item in opaque):
                             raise ProtocolError('Streamed opaque reasoning lacks response.output_item.done evidence')
@@ -945,7 +972,8 @@ class Gateway:
                             # The transformer also synthesizes done events for
                             # terminal-only output and prepends custom tool frames.
                             held = []
-                        frames = [encode_sse(item) for item in normalized]
+                        frames = [encode_sse(official.native_event(item) if self.platform_model else item)
+                                  for item in normalized]
                         if held is not None:
                             held_bytes += sum(map(len, frames))
                             if opaque_start is not None and held_bytes - opaque_start > OPAQUE_REPLAY_MAX_BYTES:
