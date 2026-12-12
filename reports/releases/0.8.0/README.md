@@ -40,3 +40,9 @@ python3 verify_official_runtime.py --entry /path/to/codex-deepseek --model deeps
 [候选实测及早期失败记录](macos-acceptance.json)使用合成数据。主验收对应 `98566ba` 的 macOS 组合和安装身份 `b67817f7ea54c023df07`。同一 `app-server` 进程中每个模型各创建两个并发线程，独立核实模型目录、请求归属和最终答案。另用两个独立工作目录在 `max` 档修复 Python 跨日对账。任务包括 UTC+8、金额精确到分、负数退款、重复 ID、无时区时间和非法金额。两个模型均自行观察到原测试失败，执行原生补丁工具，保留原测试文件，并通过额外的只读检查。Flash 的 10 次和 Pro 的 7 次上游请求全部完成。
 
 使用原生 P43 包通过 22 项传输与恢复测试。另有 3,861 项通过，70 项按已声明的平台或环境条件跳过。初次只运行 pytest 时缺少原生 helper 的路径，按发行脚本传入确切产物后完成回归。首次编译的 macOS HTTP helper 在去符号阶段找不到 LLVM 动态库。修正临时工具链的同源库路径并重建 helper 后重新生成整个发行包，使用该包执行上述验收。历史对照结果不可替代其他平台的验收。
+
+## Windows x64
+
+[Windows 原生构建](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/48955211848/job/150571536464) 的 SHA-256 为 `baa899a8ca6f117a99e5f47d44cd92bd6159f91bef92d406cc7800d67100e04a`。在 GitHub 托管的独立 Windows 登录上用本地候选归档安装。[首次验收](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/48960858863)中的两条 Python 测试按 CP1252 读取 UTF-8 目录失败。显式按 UTF-8 读取后，[同包复测](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/48961589612)通过 742 项定向测试，7 组 JUnit 均无失败或跳过。
+
+普通用户使用合成凭据验证了 Credential Manager 的 UTF-8 及 UTF-16LE 轮换、OpenRouter 独立目标、两个直连模型的策略以及四组原生 Code Mode 正反例。验收结束后已删除测试身份、凭据与临时目录。该 Windows 作业未对外发送付费推理请求。
