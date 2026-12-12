@@ -47,6 +47,7 @@ def test_shared_eol_source_promotion_preserves_exact_068_recipe_and_assets():
         "windows-curated-plugin-git-atomic-spawn-0164.patch",
         "windows-plugin-git-atomic-complete-0164.patch",
         "windows-session-powershell-0164.patch",
+        "direct-platform-0164.patch",
     ]
     for target in build.PLATFORM_ASSETS:
         known = {row["path"]: row["after_sha256"]
@@ -63,8 +64,16 @@ def test_shared_eol_source_promotion_preserves_exact_068_recipe_and_assets():
                     continue
             else:
                 assert set(item["changes_by_target"]) == set(build.PLATFORM_ASSETS)
-                first = item["changes_by_target"][next(iter(build.PLATFORM_ASSETS))]
-                assert item["changes_by_target"][target] == first
+                # The Windows shell overlay already changed spec_plan.rs in P42.
+                first = item["changes_by_target"]["aarch64-apple-darwin"]
+                if item["file"] == "direct-platform-0164.patch" and target == "x86_64-pc-windows-msvc":
+                    windows_rows = item["changes_by_target"][target]
+                    spec_plan = "codex-rs/core/src/tools/spec_plan.rs"
+                    assert [x for x in windows_rows if x["path"] != spec_plan] == [
+                        x for x in first if x["path"] != spec_plan
+                    ]
+                else:
+                    assert item["changes_by_target"][target] == first
             for row in item["changes_by_target"][target]:
                 if row["path"] in known:
                     assert row["before_sha256"] == known[row["path"]]

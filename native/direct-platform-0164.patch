@@ -1,0 +1,150 @@
+--- a/codex-rs/core/src/tools/mod.rs
++++ b/codex-rs/core/src/tools/mod.rs
+@@ -60,6 +60,16 @@
+         }
+         None => Cow::Borrowed(tool_name.name.as_str()),
+     }
++}
++
++/// Only the dedicated distribution's pinned catalogs carry its dynamic tool contract.
++/// Keep the native per-turn selector below authoritative for direct, hybrid and only.
++pub(crate) fn dedicated_tool_model(model_info: &ModelInfo) -> bool {
++    std::env::var_os("CODEX_DEEPSEEK_POLICY_HOME").is_some()
++        && matches!(
++            model_info.slug.as_str(),
++            "deepseek/deepseek-v4.1-flash-1017" | "deepseek-flash" | "deepseek-v4-pro"
++        )
+ }
+ 
+ pub(crate) fn requested_tool_mode(turn_context: &TurnContext, model_info: &ModelInfo) -> ToolMode {
+--- a/codex-rs/core/src/tools/spec_plan.rs
++++ b/codex-rs/core/src/tools/spec_plan.rs
+@@ -740,8 +740,7 @@
+                     // features, keeping v1 selectable instead of forcing the
+                     // catalog's preferred version. Include descendant tools for
+                     // the same pinned model when v2 was actually selected.
+-                    || (std::env::var_os("CODEX_DEEPSEEK_POLICY_HOME").is_some()
+-                        && model_info.slug == "deepseek/deepseek-v4.1-flash-1017"
++                    || (crate::tools::dedicated_tool_model(model_info)
+                         && turn_context.config.features.enabled(Feature::MultiAgentV2)))
+         }
+     }
+--- a/codex-rs/core/src/session/code_mode_warning.rs
++++ b/codex-rs/core/src/session/code_mode_warning.rs
+@@ -10,6 +10,11 @@
+         features.enabled(Feature::CodeMode) || features.enabled(Feature::CodeModeOnly);
+     if !code_mode_enabled
+         || model_info.tool_mode.is_some()
++        || (crate::tools::dedicated_tool_model(model_info)
++            && model_info
++                .experimental_supported_tools
++                .iter()
++                .any(|tool| tool == "code_mode"))
+         || model_info.used_fallback_model_metadata
+     {
+         return None;
+--- a/codex-rs/http-client/src/dedicated_transport.rs
++++ b/codex-rs/http-client/src/dedicated_transport.rs
+@@ -1,5 +1,5 @@
+ //! The dedicated provider's loopback URL is IPC, not its logical API destination.
+-//! Keep authorization and revocation attached to OpenRouter, while forwarding
++//! Keep authorization and revocation attached to the selected upstream, while forwarding
+ //! the caller's resolved native proxy settings to the native egress worker.
+ use crate::{HttpClientBuilder, HttpClientFactory, OutboundProxyPolicy};
+ use http::{HeaderMap, HeaderValue};
+@@ -13,7 +13,7 @@
+         .ok()
+ }
+ 
+-fn logical_for_port(url: &Url, port: Option<u16>) -> Option<Url> {
++fn logical_for_port(url: &Url, port: Option<u16>, model: Option<&str>) -> Option<Url> {
+     if url.scheme() != "http"
+         || url.host_str() != Some("127.0.0.1")
+         || url.port().is_none()
+@@ -22,14 +22,29 @@
+         return None;
+     }
+     let suffix = url.path().strip_prefix("/v1")?;
+-    let mut logical = Url::parse("https://openrouter.ai/api/v1").ok()?;
+-    logical.set_path(&format!("/api/v1{suffix}"));
++    if !suffix.is_empty() && !suffix.starts_with('/') {
++        return None;
++    }
++    // Alpha Search goes to the Platform even when inference uses OpenRouter.
++    let (origin, prefix) = match model {
++        None if suffix != "/alpha/search" => ("https://openrouter.ai", "/api/v1"),
++        None | Some("deepseek-flash" | "deepseek-v4-pro") => ("https://api.deepseek.com", ""),
++        Some(_) => return None,
++    };
++    let mut logical = Url::parse(origin).ok()?;
++    logical.set_path(&format!("{prefix}{suffix}"));
+     logical.set_query(url.query());
+     Some(logical)
+ }
+ 
+ pub(crate) fn logical_destination(url: &Url) -> Option<Url> {
+-    logical_for_port(url, bridge_port())
++    let port = bridge_port()?;
++    let model = std::env::var_os("CODEX_DEEPSEEK_PLATFORM_MODEL");
++    let model = match model.as_deref() {
++        Some(value) => Some(value.to_str()?),
++        None => None,
++    };
++    logical_for_port(url, Some(port), model)
+ }
+ 
+ pub(crate) fn is_bridge(value: &str) -> bool {
+@@ -82,23 +97,49 @@
+     fn logical_destination_is_exactly_the_owned_provider_origin() {
+         let url = Url::parse("http://127.0.0.1:32123/v1/responses").unwrap();
+         assert_eq!(
+-            logical_for_port(&url, Some(32123)).unwrap().as_str(),
++            logical_for_port(&url, Some(32123), None).unwrap().as_str(),
+             "https://openrouter.ai/api/v1/responses"
+         );
+-        assert!(logical_for_port(&url, Some(32124)).is_none());
++        assert!(logical_for_port(&url, Some(32124), None).is_none());
+         assert!(
+             logical_for_port(
+                 &Url::parse("http://127.0.0.2:32123/v1/responses").unwrap(),
+-                Some(32123)
++                Some(32123),
++                None
+             )
+             .is_none()
+         );
+         assert!(
+             logical_for_port(
+                 &Url::parse("https://example.com/v1/responses").unwrap(),
+-                Some(443)
++                Some(443),
++                None
+             )
+             .is_none()
+         );
+     }
++
++    #[test]
++    fn platform_destinations_follow_the_owned_bridge_route() {
++        let responses = Url::parse("http://127.0.0.1:32123/v1/responses?q=1").unwrap();
++        let search = Url::parse("http://127.0.0.1:32123/v1/alpha/search").unwrap();
++        let port = Some(32123);
++        for model in [Some("deepseek-flash"), Some("deepseek-v4-pro"), None] {
++            let expected = if model.is_some() {
++                "https://api.deepseek.com/responses?q=1"
++            } else {
++                "https://openrouter.ai/api/v1/responses?q=1"
++            };
++            assert_eq!(
++                logical_for_port(&responses, port, model).unwrap().as_str(),
++                expected
++            );
++            assert_eq!(
++                logical_for_port(&search, port, model).unwrap().as_str(),
++                "https://api.deepseek.com/alpha/search"
++            );
++            assert!(logical_for_port(&responses, Some(32124), model).is_none());
++        }
++        assert!(logical_for_port(&responses, port, Some("unrecognized")).is_none());
++    }
+ }

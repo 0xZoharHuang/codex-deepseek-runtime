@@ -71,13 +71,13 @@ jobs:
         run: |
           set -euo pipefail
           CDS_PACKAGE=$(python -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/cds-installed-evidence/install/qualification.json"))["native_package"])')
-          python -I -B ci/qualify_native.py --package "$CDS_PACKAGE" --archived-recipe native/runtime-overlays-pre-interactive-bootstrap-p35.json --evidence "$RUNNER_TEMP/cds-installed-evidence/native" --work "$RUNNER_TEMP/cds-installed-native-work"
+          python -I -B ci/qualify_native.py --package "$CDS_PACKAGE" --evidence "$RUNNER_TEMP/cds-installed-evidence/native" --work "$RUNNER_TEMP/cds-installed-native-work"
       - name: Complete current offline collection
         shell: bash
         run: |
           set -euo pipefail
           CDS_PACKAGE=$(python -c 'import json,os; print(json.load(open(os.environ["RUNNER_TEMP"]+"/cds-installed-evidence/install/qualification.json"))["native_package"])')
-          python -I -B ci/qualify_adapter.py --package "$CDS_PACKAGE" --archived-recipe native/runtime-overlays-pre-interactive-bootstrap-p35.json --source-archive "$RUNNER_TEMP/cds-source.tar.gz" --native-evidence "$RUNNER_TEMP/cds-installed-evidence/native" --evidence "$RUNNER_TEMP/cds-installed-evidence/offline" --work "$RUNNER_TEMP/cds-installed-offline-work"
+          python -I -B ci/qualify_adapter.py --package "$CDS_PACKAGE" --source-archive "$RUNNER_TEMP/cds-source.tar.gz" --native-evidence "$RUNNER_TEMP/cds-installed-evidence/native" --evidence "$RUNNER_TEMP/cds-installed-evidence/offline" --work "$RUNNER_TEMP/cds-installed-offline-work"
       - name: Record source
         if: always()
         shell: bash

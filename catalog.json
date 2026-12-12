@@ -38,7 +38,9 @@
       "context_window": 1048576,
       "max_context_window": 1048576,
       "effective_context_window_percent": 95,
-      "experimental_supported_tools": [],
+      "experimental_supported_tools": [
+        "code_mode"
+      ],
       "input_modalities": [
         "text",
         "image"

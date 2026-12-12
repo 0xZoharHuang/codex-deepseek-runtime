@@ -2056,6 +2056,78 @@
           }
         ]
       }
+    },
+    {
+      "file": "direct-platform-0164.patch",
+      "changes_by_target": {
+        "aarch64-apple-darwin": [
+          {
+            "path": "codex-rs/core/src/tools/mod.rs",
+            "before_sha256": "639d3ee76d272f9ca4cc0c06bdf60cb247309cc86b686ee416bc91a3e7745d51",
+            "after_sha256": "8b216f93262674acd2230586cb17fecd59bc734f544451f569db0266a2a6e42c"
+          },
+          {
+            "path": "codex-rs/core/src/tools/spec_plan.rs",
+            "before_sha256": "b34a1c87256666b67fd0198270d1ff4939accbe5028e2eb32bff4c30070ad562",
+            "after_sha256": "d6350cc20d23aa76ae4ae99d3671d0aacf515a260de69a994e45056b9347aa2d"
+          },
+          {
+            "path": "codex-rs/core/src/session/code_mode_warning.rs",
+            "before_sha256": "017c099f714ab1fdf6f06c46a610c9f0d953e724557cae2fca95cacfab8e509c",
+            "after_sha256": "96ca50a26a99a1279c400883155ee5044039c5e7ef10f5989b66bf4f0de60655"
+          },
+          {
+            "path": "codex-rs/http-client/src/dedicated_transport.rs",
+            "before_sha256": "d333113982e2457c762c96d1d3a9d7482161447457891da71c8788fc533ae38a",
+            "after_sha256": "efdb3ca56575a5a4bfffefb11c2a5cdf890e1f2df8a5225cffadb729752aca6e"
+          }
+        ],
+        "x86_64-unknown-linux-gnu": [
+          {
+            "path": "codex-rs/core/src/tools/mod.rs",
+            "before_sha256": "639d3ee76d272f9ca4cc0c06bdf60cb247309cc86b686ee416bc91a3e7745d51",
+            "after_sha256": "8b216f93262674acd2230586cb17fecd59bc734f544451f569db0266a2a6e42c"
+          },
+          {
+            "path": "codex-rs/core/src/tools/spec_plan.rs",
+            "before_sha256": "b34a1c87256666b67fd0198270d1ff4939accbe5028e2eb32bff4c30070ad562",
+            "after_sha256": "d6350cc20d23aa76ae4ae99d3671d0aacf515a260de69a994e45056b9347aa2d"
+          },
+          {
+            "path": "codex-rs/core/src/session/code_mode_warning.rs",
+            "before_sha256": "017c099f714ab1fdf6f06c46a610c9f0d953e724557cae2fca95cacfab8e509c",
+            "after_sha256": "96ca50a26a99a1279c400883155ee5044039c5e7ef10f5989b66bf4f0de60655"
+          },
+          {
+            "path": "codex-rs/http-client/src/dedicated_transport.rs",
+            "before_sha256": "d333113982e2457c762c96d1d3a9d7482161447457891da71c8788fc533ae38a",
+            "after_sha256": "efdb3ca56575a5a4bfffefb11c2a5cdf890e1f2df8a5225cffadb729752aca6e"
+          }
+        ],
+        "x86_64-pc-windows-msvc": [
+          {
+            "path": "codex-rs/core/src/tools/mod.rs",
+            "before_sha256": "639d3ee76d272f9ca4cc0c06bdf60cb247309cc86b686ee416bc91a3e7745d51",
+            "after_sha256": "8b216f93262674acd2230586cb17fecd59bc734f544451f569db0266a2a6e42c"
+          },
+          {
+            "path": "codex-rs/core/src/tools/spec_plan.rs",
+            "before_sha256": "6ba3fadb0a36f3d6c70c591947feaeee5c18636652b6e40801d8ef6700156b09",
+            "after_sha256": "229f1d5358d8503f9cdd00e79cf1a06b6f4949357a61f7ba09491c3336b2973a"
+          },
+          {
+            "path": "codex-rs/core/src/session/code_mode_warning.rs",
+            "before_sha256": "017c099f714ab1fdf6f06c46a610c9f0d953e724557cae2fca95cacfab8e509c",
+            "after_sha256": "96ca50a26a99a1279c400883155ee5044039c5e7ef10f5989b66bf4f0de60655"
+          },
+          {
+            "path": "codex-rs/http-client/src/dedicated_transport.rs",
+            "before_sha256": "d333113982e2457c762c96d1d3a9d7482161447457891da71c8788fc533ae38a",
+            "after_sha256": "efdb3ca56575a5a4bfffefb11c2a5cdf890e1f2df8a5225cffadb729752aca6e"
+          }
+        ]
+      },
+      "sha256": "d652ef4d815f6d95b2a91ec3a5f2ff50648417f12b3d4ab3788df3524b40f25b"
     }
   ]
 }

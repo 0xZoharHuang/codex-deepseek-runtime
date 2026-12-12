@@ -17,6 +17,8 @@ on:
           - all
           - macos-arm64
           - linux-x64
+          - linux-windows
+          - windows-x64
       retained_mode:
         description: Reuse the exact reviewed retained native build; never run fresh Cargo
         required: false
@@ -47,15 +49,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows-native:
+    if: ${{ inputs.retained_mode != true && inputs.normal_install != true && (inputs.fresh_target == 'windows-x64' || inputs.fresh_target == 'linux-windows') }}
+    runs-on: windows-2025
+    timeout-minutes: 240
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13.3"
+          architecture: x64
+      - name: Build the pinned Windows runtime on a disposable host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted Windows required' }
+          $artifact = New-Item -ItemType Directory "$env:RUNNER_TEMP/cds-ci-artifact"
+          $toolchain = (Get-Content native/runtime-overlays.json -Raw | ConvertFrom-Json).build_toolchain
+          rustup toolchain install $toolchain --profile minimal
+          python -I -B build_native.py --work D:/cds-build --output D:/cds-package --jobs 3 2>&1 | Tee-Object "$artifact/build.log"
+          $archive = 'codex-deepseek-native-0.8.0-x86_64-pc-windows-msvc.tar.gz'
+          python -I -B package_native.py --package D:/cds-package --archive "$artifact/$archive" --manifest "$artifact/runtime-x86_64-pc-windows-msvc.json" --url "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v0.8.0/$archive"
+          & D:/cds-package/bin/codex.exe --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: cds-windows-x64-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cds-ci-artifact/
+          retention-days: 7
+          compression-level: 0
+
   native:
-    if: ${{ inputs.retained_mode != true && inputs.normal_install != true }}
+    if: ${{ inputs.retained_mode != true && inputs.normal_install != true && inputs.fresh_target != 'windows-x64' }}
     name: ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix: >-
         ${{ fromJSON(
           inputs.fresh_target == 'macos-arm64' && '{"include":[{"label":"macos-arm64","runner":"macos-15","architecture":"arm64","uname":"arm64","jobs":1}]}'
-          || inputs.fresh_target == 'linux-x64' && '{"include":[{"label":"linux-x64","runner":"ubuntu-24.04","architecture":"x64","uname":"x86_64","jobs":2}]}'
+          || (inputs.fresh_target == 'linux-x64' || inputs.fresh_target == 'linux-windows') && '{"include":[{"label":"linux-x64","runner":"ubuntu-24.04","architecture":"x64","uname":"x86_64","jobs":2}]}'
           || '{"include":[{"label":"macos-arm64","runner":"macos-15","architecture":"arm64","uname":"arm64","jobs":1},{"label":"linux-x64","runner":"ubuntu-24.04","architecture":"x64","uname":"x86_64","jobs":2}]}'
         ) }}
     runs-on: ${{ matrix.runner }}

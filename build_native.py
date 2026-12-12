@@ -165,8 +165,9 @@ def runtime_recipe(recipe_path=None):
     atomic_plugin_git='windows-curated-plugin-git-atomic-spawn-0164.patch'
     atomic_plugin_git_complete='windows-plugin-git-atomic-complete-0164.patch'
     windows_session_shell='windows-session-powershell-0164.patch'
+    direct_platform='direct-platform-0164.patch'
     selected=[item.get('file') for item in recipe['overlays']] if isinstance(recipe['overlays'],list) else None
-    expected_order=order+[guardian]+([] if path.resolve()==candidate.resolve() else [migration_eol,restored_capacity,cancel_owned,windows_host,typed_projection,windows_station,text_projection,irreducible_fixture,reset_old_gap,interactive_bootstrap,metadata_sync,managed_metadata,'windows-managed-admin-maintenance-0164.patch',atomic_plugin_git,atomic_plugin_git_complete,windows_session_shell])
+    expected_order=order+[guardian]+([] if path.resolve()==candidate.resolve() else [migration_eol,restored_capacity,cancel_owned,windows_host,typed_projection,windows_station,text_projection,irreducible_fixture,reset_old_gap,interactive_bootstrap,metadata_sync,managed_metadata,'windows-managed-admin-maintenance-0164.patch',atomic_plugin_git,atomic_plugin_git_complete,windows_session_shell,direct_platform])
     if selected!=expected_order:raise ValueError('Native overlay order mismatch')
     digest=lambda value:isinstance(value,str) and re.fullmatch(r'[0-9a-f]{64}',value)
     for target,inputs in recipe['required_base_inputs'].items():
@@ -174,7 +175,7 @@ def runtime_recipe(recipe_path=None):
         if not isinstance(inputs,list) or [item.get('file') for item in inputs]!=names or any(set(item)!={'file','sha256'} or not digest(item['sha256']) for item in inputs):raise ValueError('Invalid required native baseline inputs')
     for item in recipe['overlays']:
         if set(item)!={'file','sha256','changes_by_target'} or not digest(item['sha256']):raise ValueError('Invalid native overlay identity')
-        expected_targets=set(PLATFORM_ASSETS) if item['file'].startswith('payload-') or item['file'] in {guardian,migration_eol,restored_capacity,cancel_owned,typed_projection,text_projection,irreducible_fixture,reset_old_gap} else {'x86_64-pc-windows-msvc'}
+        expected_targets=set(PLATFORM_ASSETS) if item['file'].startswith('payload-') or item['file'] in {guardian,migration_eol,restored_capacity,cancel_owned,typed_projection,text_projection,irreducible_fixture,reset_old_gap,direct_platform} else {'x86_64-pc-windows-msvc'}
         if set(item['changes_by_target'])!=expected_targets:raise ValueError('Invalid native overlay target coverage')
         for changes in item['changes_by_target'].values():
             if not isinstance(changes,list) or not changes:raise ValueError('Native overlay needs source hash assertions')

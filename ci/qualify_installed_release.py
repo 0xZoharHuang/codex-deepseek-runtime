@@ -299,8 +299,7 @@ def main():
             identity = windows_installed_identity(source, release, root, installation, manifest)
             entry, python = release/"venv/Scripts/codex-deepseek.exe", release/"venv/Scripts/python.exe"
         else:
-            archived = SOURCE/"native/runtime-overlays-pre-interactive-bootstrap-p35.json"
-            identity = package_identity(package, archived)
+            identity = package_identity(package)
             entry, python = release/"venv/bin/codex-deepseek", release/"venv/bin/python"
         run("version", [str(entry), "--version"], env, 45)
         origin_code = (

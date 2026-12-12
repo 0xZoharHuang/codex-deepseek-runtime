@@ -22,7 +22,7 @@ def recipe_prefix_through(recipe, filename):
 
 def qualified_recipe_before_capacity_replay(recipe):
     """Keep historical public recipe pins independent of the new shared overlay."""
-    recipe={**recipe,'overlays':[row for row in recipe['overlays'] if row['file'] not in {'guardian-provider-transport-0164.patch','migration-checksum-eol-0164.patch','restored-call-capacity-0164.patch','capacity-cancel-owned-commit-0164.patch','windows-host-boundaries-0164.patch','capacity-historical-typed-projection-0164.patch','windows-service-station-bootstrap-0164.patch','capacity-historical-text-projection-0164.patch','capacity-irreducible-pair-fixture-0164.patch','capacity-token-budget-old-gap-continuation-0164.patch','windows-interactive-runner-bootstrap-0164.patch','windows-ancestor-metadata-synchronize-0164.patch','windows-managed-metadata-provision-0164.patch','windows-managed-admin-maintenance-0164.patch','windows-curated-plugin-git-atomic-spawn-0164.patch','windows-plugin-git-atomic-complete-0164.patch','windows-session-powershell-0164.patch'}]}
+    recipe = recipe_prefix_through(recipe, 'windows-native-metadata-minimal.patch')
     index=overlay_index(recipe,'payload-request-capacity-replay.patch')
     return {**recipe,'overlays':recipe['overlays'][:index]+recipe['overlays'][index+1:]}
 
@@ -79,14 +79,22 @@ def test_preflight_rejects_before_running_git_or_a_compiler(tmp_path,monkeypatch
     with pytest.raises(ValueError):build.apply_runtime_overlays(tree,WIN,inputs,recipe)
 
 
-@pytest.mark.parametrize('recipe_selection',['active','explicit_candidate','archived_067'])
+@pytest.mark.parametrize('recipe_selection',['active','explicit_candidate','archived_067','archived_0722'])
 @pytest.mark.parametrize('target',TARGETS)
 def test_verified_upstream_modified_sources_accept_exact_target_stack(tmp_path,monkeypatch,target,recipe_selection):
     archive=os.environ.get('CODEX_DEEPSEEK_TEST_SOURCE_ARCHIVE')
     if not archive:pytest.skip('requires explicitly supplied cached upstream archive')
     archive=Path(archive);assert build.sha(archive)==build.SOURCE_ASSET[1]
     git=os.environ.get('CODEX_DEEPSEEK_TEST_GIT','git')
-    recipe=(json.loads((ROOT/'native/runtime-overlays-0.6.7-acc16483.json').read_bytes()) if recipe_selection=='archived_067' else build.runtime_recipe(ROOT/'native/guardian-provider-transport-0164-candidate.json' if recipe_selection=='explicit_candidate' else None));inputs=copy.deepcopy(recipe['required_base_inputs'][target])
+    if recipe_selection == 'archived_067':
+        recipe = json.loads((ROOT / 'native/runtime-overlays-0.6.7-acc16483.json').read_bytes())
+    elif recipe_selection == 'archived_0722':
+        recipe = json.loads((ROOT / 'native/runtime-overlays-pre-direct-platform-p42.json').read_bytes())
+    elif recipe_selection == 'explicit_candidate':
+        recipe = build.runtime_recipe(ROOT / 'native/guardian-provider-transport-0164-candidate.json')
+    else:
+        recipe = build.runtime_recipe()
+    inputs = copy.deepcopy(recipe['required_base_inputs'][target])
     names=[row['file'] for row in inputs]+[row['file'] for row in recipe['overlays'] if target in row['changes_by_target']]
     paths={'codex-rs/rust-toolchain.toml'}
     for name in names:
@@ -121,11 +129,14 @@ def test_verified_upstream_modified_sources_accept_exact_target_stack(tmp_path,m
         assert 'provider_without_websockets_scores_over_http_without_opening_pool' in diff
     else:
         assert 'provider_without_websockets_scores_over_http_without_opening_pool' not in diff
-    if recipe_selection=='active':
+    if recipe_selection in {'active', 'archived_0722'}:
         assert 'profile_migration_eol' in diff
         assert 'eol_crlf_prefix_pending_stays_crlf_on_every_platform' in diff
     else:
         assert 'profile_migration_eol' not in diff
+    if recipe_selection in {'active', 'archived_0722'}:
+        assert ('platform_destinations_follow_the_owned_bridge_route' in diff) == (recipe_selection == 'active')
+        assert ('dedicated_tool_model' in diff) == (recipe_selection == 'active')
     assert 'raw_protocol_version' in diff and 'StatusCode::PAYLOAD_TOO_LARGE' in diff
     if target==WIN:
         assert 'Remove this isolated Codex home' in diff
@@ -824,7 +835,7 @@ def test_p37_metadata_handle_patch_preserves_exact_previous_targets():
 
 
 def test_windows_session_shell_overlay_preserves_other_platform_builds():
-    current = build.runtime_recipe()
+    current = recipe_prefix_through(build.runtime_recipe(), 'windows-session-powershell-0164.patch')
     previous = recipe_prefix_through(current, 'windows-plugin-git-atomic-complete-0164.patch')
     assert current['overlays'][:-1] == previous['overlays']
     leaf = current['overlays'][-1]
@@ -834,3 +845,44 @@ def test_windows_session_shell_overlay_preserves_other_platform_builds():
     for target in TARGETS:
         changed = build.native_recipe_identity(target, current) != build.native_recipe_identity(target, previous)
         assert changed == (target == WIN)
+
+
+def test_direct_platform_overlay_preserves_p42_and_changes_all_native_targets():
+    archived = ROOT / 'native/runtime-overlays-pre-direct-platform-p42.json'
+    assert build.sha(archived) == '701c20318166af14b14d02e04a6eaf254d2c4d24c9fdfe537afcf37af7a6ddbc'
+    previous = json.loads(archived.read_bytes())
+    current = recipe_prefix_through(build.runtime_recipe(), 'direct-platform-0164.patch')
+    assert {**current, 'overlays': current['overlays'][:-1]} == previous
+    leaf = current['overlays'][-1]
+    patch = ROOT / 'native' / leaf['file']
+    assert leaf['sha256'] == build.sha(patch)
+    expected = {
+        'codex-rs/core/src/session/code_mode_warning.rs',
+        'codex-rs/core/src/tools/mod.rs',
+        'codex-rs/core/src/tools/spec_plan.rs',
+        'codex-rs/http-client/src/dedicated_transport.rs',
+    }
+    assert {line[6:] for line in patch.read_text().splitlines() if line.startswith('+++ b/')} == expected
+    baseline = json.loads((ROOT / 'native/source-changes.json').read_bytes())
+    common = {row['path']: row['fork_sha256'] for row in baseline['files']}
+    assert set(leaf['changes_by_target']) == set(TARGETS)
+    for target in TARGETS:
+        before = {**common, **build.overlay_source_hashes(target, previous)}
+        changes = leaf['changes_by_target'][target]
+        assert {row['path'] for row in changes} == expected
+        for row in changes:
+            assert row['before_sha256'] != row['after_sha256']
+            if row['path'] in before:
+                assert row['before_sha256'] == before[row['path']]
+        assert build.native_recipe_identity(target, current) != build.native_recipe_identity(target, previous)
+
+
+@pytest.mark.parametrize('target', TARGETS)
+def test_direct_platform_rejects_missing_target(tmp_path, monkeypatch, target):
+    def remove_target(recipe):
+        leaf = recipe['overlays'][overlay_index(recipe, 'direct-platform-0164.patch')]
+        del leaf['changes_by_target'][target]
+
+    recipe_copy(tmp_path, monkeypatch, remove_target)
+    with pytest.raises(ValueError, match='Invalid native overlay target coverage'):
+        build.runtime_recipe()
