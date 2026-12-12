@@ -84,6 +84,16 @@ class OfficialAcceptanceTests(unittest.TestCase):
             with self.assertRaisesRegex(live.Rejected, "image_roundtrip"):
                 live.verify_tool_loop(live.FLASH, first, following, ANSWER)
 
+    def test_cold_session_marker_alone_cannot_pass_history_replay(self):
+        first, following = tool_loop()
+        marker = {"type": "message", "role": "user", "content": "session marker"}
+        with self.assertRaisesRegex(live.Rejected, "tool_pair"):
+            live.verify_tool_loop(live.FLASH, first, ([marker], []), ANSWER)
+        following[0].append(marker)
+        following[0][3]["output"] = []
+        with self.assertRaisesRegex(live.Rejected, "image_roundtrip"):
+            live.verify_tool_loop(live.FLASH, first, following, ANSWER)
+
     def test_accepts_pro_only_when_file_value_was_in_tool_output(self):
         first, following = tool_loop()
         first[1][1]["arguments"] = following[0][2]["arguments"] = json.dumps({"input": "tools.exec_command()"})
@@ -141,6 +151,12 @@ class OfficialAcceptanceTests(unittest.TestCase):
                 json.dumps({"type": "response.failed"}) + "\n" + json.dumps(event))
             with self.assertRaisesRegex(live.Rejected, "wire_terminal"):
                 live.exchange(trace, row, live.FLASH)
+            (trace / "test-upstream-events.jsonl").write_text(json.dumps(event))
+            for bad in ({"reasoning": {"effort": "low"}}, {"stream": False}, {"metadata": {}}):
+                request = {"model": live.FLASH, "input": [], "reasoning": {"effort": "high"}, "stream": True}
+                (trace / "test-request.json").write_text(json.dumps({**request, **bad}))
+                with self.assertRaisesRegex(live.Rejected, "wire_request"):
+                    live.exchange(trace, row, live.FLASH)
 
     def test_late_success_cannot_hide_a_failed_attempt_or_another_route(self):
         with TemporaryDirectory() as scratch:
