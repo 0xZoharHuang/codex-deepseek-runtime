@@ -46,3 +46,17 @@ Windows 使用本次启动所属用户的 Generic 凭据 `ai.codex.deepseek.plat
 [Windows 原生构建](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/48955211848/job/150571536464) 的 SHA-256 为 `baa899a8ca6f117a99e5f47d44cd92bd6159f91bef92d406cc7800d67100e04a`。在 GitHub 托管的独立 Windows 登录上用本地候选归档安装。[首次验收](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/48960858863)中的两条 Python 测试按 CP1252 读取 UTF-8 目录失败。显式按 UTF-8 读取后，[同包复测](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/48961589612)通过 742 项定向测试，7 组 JUnit 均无失败或跳过。
 
 普通用户使用合成凭据验证了 Credential Manager 的 UTF-8 及 UTF-16LE 轮换、OpenRouter 独立目标、两个直连模型的策略以及四组原生 Code Mode 正反例。验收结束后已删除测试身份、凭据与临时目录。该 Windows 作业未对外发送付费推理请求。
+
+## 最终安装身份与验收范围
+
+安装源码 identity 为 `852d697eea9318917f35`，上游 Codex 为 `0.164.0-alpha.7`、`fe136d4e70ef2b5bbed40a2d22b3aabf267796d3`。下表使用同一套安装输入。交付前的最后两次修改只涉及验收控制器、测试夹具和发行报告。[回执和 JUnit 摘要](qualification.json)
+
+| 平台 | 原生归档 SHA-256 | 实测范围 |
+| --- | --- | --- |
+| macOS arm64 | `49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5` | 本机隔离安装，22 项原生测试及 3,861 项适配器测试通过，70 项按平台条件跳过。两个官方模型在相同构建上各连续通过两轮付费实连。 |
+| Linux x64 GNU | `b528321badfceb4ea5b0fef22b2cdd0e23bd53667f332b0fb4696f410e13b33e` | [构建及原生机制](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/48955211848/job/150571536681)验证迁移、Guardian、取消及容量恢复。[重新安装](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/48963605627)验证 IPC、89 项候选检查、22 项原生测试及 3,862 项适配器测试，69 项按平台条件跳过。 |
+| Windows x64 | `baa899a8ca6f117a99e5f47d44cd92bd6159f91bef92d406cc7800d67100e04a` | [最终普通账户验收](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/48963605610)覆盖候选安装、原生 IPC、凭据、四组 Code Mode 和 742 项定向测试。 |
+
+Linux 和 Windows 使用托管构建机上的受控服务、合成凭据及已验证的候选归档。真实模型回合由 Mac 上安装的程序发起。三平台 CI 验收的安装与运行时代码对应 `0691485`，后续 `9634c80` 更新验收脚本和本地测试连接清理，安装源码 identity 一致。
+
+最终验收中曾有两轮 Flash 并发探测未同时观测到两条在途 ID。验收控制器改为先让两个独立的原生 app-server 和 thread 就绪，再分别提交随机多行任务，要求每个回答逐字正确并且同时观测到两个在途上游 ID，两轮均通过。另一次独立排查，Flash 把图片里的 BYGR 读成 BGYR，原始图片与工具返回的字节一致，因此计作模型输出错误。一次 macOS 离线回归在测试清理时报告未关闭的回环 socket。测试隧道改为在等待回收前先关闭两端，启用 tracemalloc 和严格告警的定向测试连续通过五轮，随后全套重新通过。

@@ -1,0 +1,225 @@
+{
+  "version": "0.8.0",
+  "source_id": "852d697eea9318917f35",
+  "candidate_commit": "0691485493c057d6d729194d42ee83e7ac4d8cb6",
+  "acceptance_revision": "9634c80",
+  "native_producer": 48955211848,
+  "platforms": {
+    "windows": {
+      "archive": {
+        "filename": "codex-deepseek-native-0.8.0-x86_64-pc-windows-msvc.tar.gz",
+        "url": "https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.8.0/codex-deepseek-native-0.8.0-x86_64-pc-windows-msvc.tar.gz",
+        "sha256": "baa899a8ca6f117a99e5f47d44cd92bd6159f91bef92d406cc7800d67100e04a"
+      },
+      "target": "x86_64-pc-windows-msvc",
+      "recipe_id": "25c6dc83e8df44291dc9bd4357c4de0d46fb81c17025dd6588e242a7685ab64f",
+      "candidate_run": 48963605610,
+      "checks": {
+        "direct.xml": {
+          "passed": 63,
+          "skipped": 0,
+          "junit_sha256": "5d91a48bdf16b66d1e730db81825b26333c8124cd8683040aef4ae0329e9e58b"
+        },
+        "files-capacity.xml": {
+          "passed": 15,
+          "skipped": 0,
+          "junit_sha256": "3f7a5c5badc765fe004bdeae1b02496636761469e0f6311d03ba54b95d15776c"
+        },
+        "native-search.xml": {
+          "passed": 51,
+          "skipped": 0,
+          "junit_sha256": "f4c9a8cee2d3a89dccb9958996874ec0593d9cf19e2259533a1d4459faf30363"
+        },
+        "opaque-replay.xml": {
+          "passed": 56,
+          "skipped": 0,
+          "junit_sha256": "001ef88ed9ba70747e08e1b338e967c7f8fd84a32e090d75a3fc97fed3dda80d"
+        },
+        "provider-failover.xml": {
+          "passed": 207,
+          "skipped": 0,
+          "junit_sha256": "0e2f1db1369531a7d7218fe19046c395d51c4cbd0a8f000e9cf05b31b2987e2f"
+        },
+        "request-provenance.xml": {
+          "passed": 187,
+          "skipped": 0,
+          "junit_sha256": "2cc9b45bf55b8bafabc4c0f60d4e67a5889c73a26009730bf5bd27b7fbd78fc8"
+        },
+        "stream-commit.xml": {
+          "passed": 163,
+          "skipped": 0,
+          "junit_sha256": "23a8dfdf7187424f62796e97668b4c34d5649284d7f8e7c3d97c735ed908d194"
+        }
+      },
+      "ordinary_windows": {
+        "openrouter_only_retains_legacy_search": true,
+        "utf8_real_credential_manager_read": true,
+        "utf16le_rotation_real_credential_manager_read": true,
+        "windows_environment_ignored_with_or_without_entry": true,
+        "platform_models": [
+          "deepseek-flash",
+          "deepseek-v4-pro"
+        ],
+        "native_alpha_route_verified": true,
+        "upstream_credentials_in_runtime_artifacts": false,
+        "owned_gateway_retired": true,
+        "credentials_removed": true,
+        "native_code_mode": [
+          "test_code_mode_declaration_preserves_native_selection[default-True-True-False]",
+          "test_code_mode_declaration_preserves_native_selection[hybrid-True-True-True]",
+          "test_code_mode_declaration_preserves_native_selection[direct-True-False-True]",
+          "test_code_mode_declaration_preserves_native_selection[default-False-True-False]"
+        ],
+        "ordinary_actor_owned_data_removed": true
+      }
+    },
+    "linux": {
+      "archive": {
+        "filename": "codex-deepseek-native-0.8.0-x86_64-unknown-linux-gnu.tar.gz",
+        "url": "https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.8.0/codex-deepseek-native-0.8.0-x86_64-unknown-linux-gnu.tar.gz",
+        "sha256": "b528321badfceb4ea5b0fef22b2cdd0e23bd53667f332b0fb4696f410e13b33e"
+      },
+      "target": "x86_64-unknown-linux-gnu",
+      "recipe_id": "c443204fc04ad5bee1110ceed5b7338045f8d9e32bf16a554ffaddc623ffbf0d",
+      "candidate_run": 48963605627,
+      "checks": {
+        "candidate-checks.xml": {
+          "passed": 89,
+          "skipped": 0,
+          "junit_sha256": "5fc2f7816b538c76d5a8bd05acc6b4f95f7b0f6dbd8749c628be808c354e8520"
+        },
+        "native/native.xml": {
+          "passed": 22,
+          "skipped": 0,
+          "junit_sha256": "9f711e1d60ee749d20b115c69e020fb21641ad5c974a310d1c7baa80848a6d2f"
+        },
+        "offline/adapter.xml": {
+          "passed": 3862,
+          "skipped": 69,
+          "junit_sha256": "eb4fe0e449b9ce68ccdd00521dd5441461cba0f40e84f763fba8122f62cb32c2"
+        }
+      }
+    },
+    "macos": {
+      "archive": {
+        "filename": "codex-deepseek-native-0.8.0-aarch64-apple-darwin.tar.gz",
+        "url": "https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.8.0/codex-deepseek-native-0.8.0-aarch64-apple-darwin.tar.gz",
+        "sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5"
+      },
+      "target": "aarch64-apple-darwin",
+      "recipe_id": "6fa7d4efefab3c53a1e5f6cd24e57bb90828d98c15a3d19cb7441ae427faaeec",
+      "native": {
+        "passed": 22,
+        "skipped": 0,
+        "junit_sha256": "ff464363d5a3b6906e060443bad45beaf8faea5d6f845984a2dfd73a0e69f477"
+      },
+      "adapter": {
+        "passed": 3861,
+        "skipped": 70,
+        "junit_sha256": "87d8c3566f855613ceca59cd8a673b611978dbd540b5d37ee9f61ecfc318fd18"
+      },
+      "paid_official_runs": [
+        {
+          "cold_same_uuid": true,
+          "cold_tool_history_exact": true,
+          "completed_native_requests": 5,
+          "concurrent_receipt_overlap_ms": 595.09,
+          "images": 2,
+          "model": "deepseek-flash",
+          "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+          "passed": true,
+          "reasoning_content_exact": true,
+          "reasoning_only_nonce": true,
+          "separate_native_process": true,
+          "simultaneous_upstream_ids": true,
+          "source_id": "852d697eea9318917f35",
+          "stage": "complete",
+          "tool": "view_image"
+        },
+        {
+          "cold_same_uuid": true,
+          "cold_tool_history_exact": true,
+          "completed_native_requests": 5,
+          "concurrent_receipt_overlap_ms": 3161.2,
+          "images": 0,
+          "model": "deepseek-v4-pro",
+          "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+          "passed": true,
+          "reasoning_content_exact": true,
+          "reasoning_only_nonce": true,
+          "separate_native_process": true,
+          "simultaneous_upstream_ids": true,
+          "source_id": "852d697eea9318917f35",
+          "stage": "complete",
+          "tool": "exec_command"
+        },
+        {
+          "cold_same_uuid": true,
+          "cold_tool_history_exact": true,
+          "completed_native_requests": 5,
+          "concurrent_receipt_overlap_ms": 1007.87,
+          "images": 2,
+          "model": "deepseek-flash",
+          "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+          "passed": true,
+          "reasoning_content_exact": true,
+          "reasoning_only_nonce": true,
+          "separate_native_process": true,
+          "simultaneous_upstream_ids": true,
+          "source_id": "852d697eea9318917f35",
+          "stage": "complete",
+          "tool": "view_image"
+        },
+        {
+          "cold_same_uuid": true,
+          "cold_tool_history_exact": true,
+          "completed_native_requests": 5,
+          "concurrent_receipt_overlap_ms": 3280.33,
+          "images": 0,
+          "model": "deepseek-v4-pro",
+          "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+          "passed": true,
+          "reasoning_content_exact": true,
+          "reasoning_only_nonce": true,
+          "separate_native_process": true,
+          "simultaneous_upstream_ids": true,
+          "source_id": "852d697eea9318917f35",
+          "stage": "complete",
+          "tool": "exec_command"
+        }
+      ],
+      "earlier_no_simultaneous_ids": [
+        {
+          "cold_same_uuid": true,
+          "cold_tool_history_exact": true,
+          "failure": "no_simultaneous_upstream_ids",
+          "images": 2,
+          "model": "deepseek-flash",
+          "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+          "passed": false,
+          "reasoning_content_exact": true,
+          "reasoning_only_nonce": true,
+          "separate_native_process": true,
+          "source_id": "852d697eea9318917f35",
+          "stage": "concurrent",
+          "tool": "view_image"
+        },
+        {
+          "cold_same_uuid": true,
+          "cold_tool_history_exact": true,
+          "failure": "no_simultaneous_upstream_ids",
+          "images": 2,
+          "model": "deepseek-flash",
+          "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+          "passed": false,
+          "reasoning_content_exact": true,
+          "reasoning_only_nonce": true,
+          "separate_native_process": true,
+          "source_id": "852d697eea9318917f35",
+          "stage": "concurrent",
+          "tool": "view_image"
+        }
+      ]
+    }
+  }
+}
