@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import closing
+from contextlib import ExitStack, closing
 import json
 import os
 from pathlib import Path
@@ -24,6 +24,7 @@ import urllib.request
 from uuid import UUID
 import zlib
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 from codex_deepseek.processes import matches
 
@@ -264,16 +265,32 @@ def verify_overlap(parallel, threads, snapshots):
 
 
 def concurrent_turns(entry, work, env, home, model):
-    # A one-token response can complete before the other launcher leaves
-    # native startup. Use two distinct multi-line payloads and require exact
-    # output as well as simultaneous IDs in the gateway ledger.
-    codes = ["\n".join(f"{n:02d}-{secrets.token_hex(4)}" for n in range(12)) for _ in range(2)]
+    from verify_live import Peer
+
+    def turn(peer, thread, code):
+        prompt = "No tools. Copy these 32 lines exactly, with no markdown or explanation.\n" + code
+        turn_id, start = peer.start(thread, prompt)
+        completed = peer.complete(thread, start, timeout=120, turn_id=turn_id)
+        replies = [i["text"].strip() for i in completed if i.get("type") == "agentMessage"]
+        require(replies and replies[-1] == code, "concurrent_native_answer")
+        require(not any(e.get("method") == "error" for e in peer.events), "concurrent_native_error")
+        return thread
+
+    # Synchronize at actual native turn admission. Starting both CLI processes
+    # together can still serialize requests when one cold start takes longer.
+    codes = ["\n".join(f"{n:02d}-{secrets.token_hex(4)}" for n in range(32)) for _ in range(2)]
     snapshots = set()
-    with ThreadPoolExecutor(2) as pool, database(home) as db:
-        futures = [pool.submit(native_turn, entry, work, env,
-                               "No tools. Copy these 12 lines exactly, with no markdown or explanation.\n" + code,
-                               code) for code in codes]
-        while wait(futures, timeout=0.03).not_done:
+    with ExitStack() as stack, ThreadPoolExecutor(2) as pool, database(home) as db:
+        ready = []
+        for index, code in enumerate(codes):
+            control = work.parent / f"server-{index}"
+            control.mkdir()
+            peer = Peer(control, command=[str(entry), "--platform", model],
+                        environment=env, runtime_home=home)
+            stack.callback(peer.close)
+            ready.append((peer, peer.new(cwd=str(work), model=model), code))
+        futures = [pool.submit(turn, *args) for args in ready]
+        while wait(futures, timeout=0.005).not_done:
             active = db.execute("SELECT response_id FROM receipts WHERE status='running' "
                                 "AND response_id IS NOT NULL").fetchall()
             if len(active) >= 2:

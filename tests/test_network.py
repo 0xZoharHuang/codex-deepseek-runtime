@@ -87,8 +87,15 @@ async def test_real_native_tls_ca_precedence_connect_tunnel_and_rejection(tmp_pa
                     for pending in tasks:pending.cancel()
                     await asyncio.gather(*tasks,return_exceptions=True)
             finally:
-                if upstream:upstream.close();await upstream.wait_closed()
-                writer.close();await writer.wait_closed();connections.discard(task)
+                # Close both sides before yielding. Cancellation or a reset
+                # during the first wait must never strand the accepted socket.
+                writers = [writer] if upstream is None else [writer, upstream]
+                for connection in writers:
+                    connection.close()
+                try:
+                    await asyncio.gather(*(connection.wait_closed() for connection in writers))
+                finally:
+                    connections.discard(task)
         proxy=await asyncio.start_server(tunnel,'127.0.0.1',0)
         monkeypatch.setenv('HTTPS_PROXY',f'http://u:p@127.0.0.1:{proxy.sockets[0].getsockname()[1]}')
         assert await call()==(200,{'tls':'ok'})

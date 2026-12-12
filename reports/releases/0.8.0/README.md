@@ -29,8 +29,8 @@ Windows 使用本次启动所属用户的 Generic 凭据 `ai.codex.deepseek.plat
 安装后在可用 Platform 凭据环境中运行下列付费测试。测试在新建临时目录中使用合成材料，自动清理原始跟踪。Windows 的应用凭据由 Credential Manager 提供，当前实连脚本面向使用环境变量的 macOS、Linux。测试结果仅代表具体模型、平台及发行包组合。
 
 ```sh
-python3 verify_official_runtime.py --entry /path/to/codex-deepseek --model deepseek-flash --output flash.json
-python3 verify_official_runtime.py --entry /path/to/codex-deepseek --model deepseek-v4-pro --output pro.json
+/path/to/venv/bin/python -I -B verify_official_runtime.py --entry /path/to/venv/bin/codex-deepseek --model deepseek-flash --output flash.json
+/path/to/venv/bin/python -I -B verify_official_runtime.py --entry /path/to/venv/bin/codex-deepseek --model deepseek-v4-pro --output pro.json
 ```
 
 验收要求只放在推理内容里的随机码能够复述、工具前后推理和调用回执能逐项校验、旧进程退出后按原 UUID 恢复并保留工具内容，以及两个独立线程的上游响应 ID 同时在途。每次有效验收包含五条 CDS 推理请求及一次独立的上游暗号对照。Flash 还要逐字节匹配两张 PNG。上游未生成推理的样本不能证明推理回传。
