@@ -655,9 +655,14 @@ def _platform_request(result, model, registry):
         for tool in result["tools"]:
             if tool["name"] == code.wire:
                 tool["parameters"]["properties"]["input"]["description"] = contract
-                tool["description"] = tool["description"].replace(
+                description = tool["description"].replace(
                     "Accepts raw JavaScript source text, not JSON, quoted strings, or markdown code fences.",
                     "The input property must contain raw JavaScript source text.")
+                # The native reference uses bare headings even for nested
+                # methods. Qualify them without exposing any additional tool.
+                tool["description"] = re.sub(
+                    r"^### `([a-zA-Z_$][a-zA-Z0-9_$]*)`$",
+                    r"### `tools.\1` (JavaScript inside exec)", description, flags=re.MULTILINE)
         result["instructions"] = (result.get("instructions") or "") + "\n\n" + contract
     if result.get("service_tier") not in (None, "default", "auto"):
         raise ProtocolError("Unsupported DeepSeek Platform service tier")

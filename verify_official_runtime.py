@@ -90,20 +90,24 @@ def color_png(order):
 def tool_fixture(work, model):
     if model == PRO:
         answer = secrets.token_hex(10)
-        (work / "sample.txt").write_text(answer, encoding="ascii")
-        return ("Use exec_command exactly once via Code Mode to read sample.txt from the working directory. "
-                "No other tools. Reply only with the exact file contents."), answer
+        values = secrets.SystemRandom().sample(range(101, 999), 5)
+        (work / f"sample-{sorted(values)[2]}.txt").write_text(answer, encoding="ascii")
+        return (f"Select the median of {values}. Use exec_command exactly once via Code Mode to "
+                "read sample-<median>.txt from the working directory, replacing <median> with "
+                "that integer. No other tools. Reply only with the exact file contents."), answer
     rng = secrets.SystemRandom()
     first = "".join(rng.sample("RGBY", 4))
     second = "".join(rng.sample("RGBY", 4))
     while first == second:
         second = "".join(rng.sample("RGBY", 4))
     (work / "initial.png").write_bytes(color_png(first))
-    (work / "inside.png").write_bytes(color_png(second))
-    prompt = (f"There is one image attached. Use view_image exactly once on {work / 'inside.png'} "
-              "to see the SECOND image. No other tools. Each image contains four colored rectangles, "
-              "left to right. Encode red R, blue B, yellow Y and green G. Output only the two "
-              "four-letter strings separated by a slash, attached image first, viewed image second.")
+    (work / (first + ".png")).write_bytes(color_png(second))
+    prompt = ("Decode the four colored rectangles in the attached image from left to right. "
+              "Encode red R, blue B, yellow Y and green G. The first image's uppercase code "
+              f"selects the next filename in {work}. Use view_image exactly once on "
+              "<code>.png there, replacing <code> with the first image's code. No other tools. "
+              "Decode that second image the same way. Output only the two four-letter strings "
+              "separated by a slash, attached image first, viewed image second.")
     return prompt, first + "/" + second
 
 

@@ -216,3 +216,16 @@ def test_platform_interrupted_history_keeps_reasoning_out_of_visible_messages():
     summary = {"type":"reasoning","summary":[{"type":"summary_text","text":"fixture"}]}
     with pytest.raises(ProtocolError, match="original reasoning content"):
         prepare({"model":official.FLASH,"input":[summary,user]},platform_model=official.FLASH)
+
+
+def test_nested_method_docs_cannot_be_confused_with_outer_function_names():
+    nested = "### `read_report`\nA nested method.\n### `arbitrary prose`"
+    tool = {"name":"exec", "type":"custom", "description":nested}
+    payload, registry = prepare({"model":official.FLASH,"tools":[tool]},platform_model=official.FLASH)
+    outer, = payload["tools"]
+    assert outer["name"] == "exec"
+    assert "### `tools.read_report` (JavaScript inside exec)" in outer["description"]
+    assert "### `arbitrary prose`" in outer["description"]
+    assert registry.resolve("read_report") is None
+    unchanged, _ = prepare({"model":MODEL,"tools":[tool]})
+    assert nested in unchanged["tools"][0]["description"]
