@@ -31,7 +31,7 @@ def test_profile_is_explicit_and_isolated(tmp_path, monkeypatch, model):
     home.mkdir(parents=True)
     catalog = official.bind_home(home, model, CATALOG)
     assert official.bind_home(home, model, CATALOG) == catalog
-    entry, = json.loads(catalog.read_text())["models"]
+    entry, = json.loads(catalog.read_text(encoding="utf-8"))["models"]
     assert entry["slug"] == entry["auto_review_model_override"] == model
     assert ("image" in entry["input_modalities"]) == (model == official.FLASH)
     assert "code_mode" in entry["experimental_supported_tools"] and not entry.get("tool_mode")
