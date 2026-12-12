@@ -266,8 +266,12 @@ def verify_code_mode(args, actor, release):
                   'tests/test_native_code_mode_catalog.py'], cwd=source, env=env, timeout=240)
     require(result.returncode == 0, 'Native Code Mode fixture failed under the ordinary account')
     cases = list(ET.parse(junit).iter('testcase'))
-    require(len(cases) >= 4,
-            'Native Code Mode fixture did not collect every profile')
+    profiles = {case.get('name') for case in cases}
+    required = {'test_code_mode_declaration_preserves_native_selection[' + profile + ']'
+                for profile in ('default-True-True-False', 'hybrid-True-True-True',
+                                'direct-True-False-True', 'default-False-True-False')}
+    require(required <= profiles and len(profiles) == len(cases),
+            'Native Code Mode fixture did not collect every profile exactly once')
     require(not any(case.find(tag) is not None for case in cases for tag in ('skipped', 'error', 'failure')),
             'Native Code Mode fixture skipped or failed a case')
     return [case.get('name') for case in cases]
@@ -316,18 +320,20 @@ def child_install(args):
     finally:
         # The installer protects these directories for its own Windows SID.
         # Retire them from the same account before the controller removes it.
+        # The pytest homes have the same SID-only ACL as the real profiles.
+        owned = (home, install, args.root / 'cases', args.root / 'qa')
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            for path in (home, install):
+            for path in owned:
                 if path.is_dir():
                     with suppress(OSError):
                         shutil.rmtree(path)
-            if not home.exists() and not install.exists():
+            if not any(path.exists() for path in owned):
                 break
             time.sleep(0.25)
         proof = (json.loads(output.read_bytes()) if output.is_file()
                  else {'status': 'failed', 'stage': 'ordinary_actor_startup'})
-        proof['ordinary_actor_owned_data_removed'] = not home.exists() and not install.exists()
+        proof['ordinary_actor_owned_data_removed'] = not any(path.exists() for path in owned)
         if not proof['ordinary_actor_owned_data_removed']:
             proof['status'] = 'failed'
         write_receipt(output, proof)
