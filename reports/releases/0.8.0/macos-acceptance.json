@@ -1,0 +1,276 @@
+{
+  "target": "aarch64-apple-darwin",
+  "candidate": "98566ba",
+  "official_native_requests": [
+    {
+      "cold_same_uuid": true,
+      "cold_tool_history_exact": true,
+      "completed_native_requests": 5,
+      "concurrent_receipt_overlap_ms": 1291.44,
+      "images": 2,
+      "model": "deepseek-flash",
+      "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+      "passed": true,
+      "reasoning_content_exact": true,
+      "reasoning_only_nonce": true,
+      "separate_native_process": true,
+      "simultaneous_upstream_ids": true,
+      "source_id": "b67817f7ea54c023df07",
+      "stage": "complete",
+      "tool": "view_image"
+    },
+    {
+      "cold_same_uuid": true,
+      "cold_tool_history_exact": true,
+      "completed_native_requests": 5,
+      "concurrent_receipt_overlap_ms": 3372.06,
+      "images": 0,
+      "model": "deepseek-v4-pro",
+      "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+      "passed": true,
+      "reasoning_content_exact": true,
+      "reasoning_only_nonce": true,
+      "separate_native_process": true,
+      "simultaneous_upstream_ids": true,
+      "source_id": "b67817f7ea54c023df07",
+      "stage": "complete",
+      "tool": "exec_command"
+    }
+  ],
+  "max_effort_engineering": [
+    {
+      "saw_failing_test": true,
+      "model": "deepseek-flash",
+      "installed_source_id": "b67817f7ea54c023df07",
+      "native_exit": 0,
+      "terminal": "turn.completed",
+      "test_untouched": true,
+      "independent_check": 0,
+      "patch": true,
+      "command_exits": [
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      "requests": 10,
+      "validated_receipts": true,
+      "efforts": [
+        "max"
+      ],
+      "unexpected_errors": 0
+    },
+    {
+      "saw_failing_test": true,
+      "model": "deepseek-v4-pro",
+      "installed_source_id": "b67817f7ea54c023df07",
+      "native_exit": 0,
+      "terminal": "turn.completed",
+      "test_untouched": true,
+      "independent_check": 0,
+      "patch": true,
+      "command_exits": [
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      "requests": 7,
+      "validated_receipts": true,
+      "efforts": [
+        "max"
+      ],
+      "unexpected_errors": 0
+    }
+  ],
+  "offline": {
+    "status": "passed_complete_offline_scope",
+    "complete_collection": 3953,
+    "native_cases": 22,
+    "adapter_cases": 3931,
+    "deselected": 0,
+    "every_collected_case_executed_once": true,
+    "skipped": 70,
+    "native_junit_sha256": "2c4d7c74682d29afc05a7adcb42aee3ef24a9c07b6ca698c8a4c8fd5f309c05e",
+    "offline_junit_sha256": "d9c622024148535e4628773efb00b352c4dd8cdc163f15e17902ddad5f491d68"
+  },
+  "original_router_probe": {
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "generation_model": "deepseek/deepseek-v4.1-flash-20261017",
+    "status": "connected",
+    "provider": "DeepSeek",
+    "selected_provider": "deepseek",
+    "fallbacks": false,
+    "echo_exact_match": true
+  },
+  "original_router_probe_source_id": "3bf9ba2b4128c000d606",
+  "earlier_controls": {
+    "first": [
+      {
+        "cold_same_uuid": true,
+        "completed_native_requests": 5,
+        "concurrent_receipt_overlap_ms": 623.51,
+        "images": 2,
+        "model": "deepseek-flash",
+        "passed": true,
+        "reasoning_content_exact": true,
+        "reasoning_only_nonce": true,
+        "separate_native_process": true,
+        "simultaneous_upstream_ids": true,
+        "stage": "complete",
+        "tool": "view_image"
+      },
+      {
+        "failure": "native_exit",
+        "model": "deepseek-v4-pro",
+        "passed": false,
+        "reasoning_only_nonce": true,
+        "stage": "tool_loop"
+      }
+    ],
+    "tool_contract_change": [
+      {
+        "cold_same_uuid": true,
+        "failure": "no_simultaneous_upstream_ids",
+        "images": 2,
+        "model": "deepseek-flash",
+        "passed": false,
+        "reasoning_content_exact": true,
+        "reasoning_only_nonce": true,
+        "separate_native_process": true,
+        "stage": "concurrent",
+        "tool": "view_image"
+      },
+      {
+        "cold_same_uuid": true,
+        "completed_native_requests": 5,
+        "concurrent_receipt_overlap_ms": 1165.52,
+        "images": 0,
+        "model": "deepseek-v4-pro",
+        "passed": true,
+        "reasoning_content_exact": true,
+        "reasoning_only_nonce": true,
+        "separate_native_process": true,
+        "simultaneous_upstream_ids": true,
+        "stage": "complete",
+        "tool": "exec_command"
+      }
+    ],
+    "short_input": [
+      {
+        "failure": "missing_reasoning",
+        "model": "deepseek-flash",
+        "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+        "passed": false,
+        "reasoning_only_nonce": true,
+        "source_id": "3bf9ba2b4128c000d606",
+        "stage": "tool_loop"
+      },
+      {
+        "cold_same_uuid": true,
+        "cold_tool_history_exact": true,
+        "completed_native_requests": 5,
+        "concurrent_receipt_overlap_ms": 1744.63,
+        "images": 0,
+        "model": "deepseek-v4-pro",
+        "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+        "passed": true,
+        "reasoning_content_exact": true,
+        "reasoning_only_nonce": true,
+        "separate_native_process": true,
+        "simultaneous_upstream_ids": true,
+        "source_id": "3bf9ba2b4128c000d606",
+        "stage": "complete",
+        "tool": "exec_command"
+      }
+    ],
+    "successful_first_data_selection": [
+      {
+        "cold_same_uuid": true,
+        "cold_tool_history_exact": true,
+        "completed_native_requests": 5,
+        "concurrent_receipt_overlap_ms": 676.88,
+        "images": 2,
+        "model": "deepseek-flash",
+        "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+        "passed": true,
+        "reasoning_content_exact": true,
+        "reasoning_only_nonce": true,
+        "separate_native_process": true,
+        "simultaneous_upstream_ids": true,
+        "source_id": "3bf9ba2b4128c000d606",
+        "stage": "complete",
+        "tool": "view_image"
+      },
+      {
+        "cold_same_uuid": true,
+        "cold_tool_history_exact": true,
+        "completed_native_requests": 5,
+        "concurrent_receipt_overlap_ms": 2256.98,
+        "images": 0,
+        "model": "deepseek-v4-pro",
+        "native_sha256": "49c3b1f5f1da96cd67f171dea82e38b8fa1704dd4b9e512bff656f56509711d5",
+        "passed": true,
+        "reasoning_content_exact": true,
+        "reasoning_only_nonce": true,
+        "separate_native_process": true,
+        "simultaneous_upstream_ids": true,
+        "source_id": "3bf9ba2b4128c000d606",
+        "stage": "complete",
+        "tool": "exec_command"
+      }
+    ],
+    "pro_unqualified_nested_call": {
+      "model": "deepseek-v4-pro",
+      "installed_source_id": "3bf9ba2b4128c000d606",
+      "native_exit": 0,
+      "terminal": "turn.completed",
+      "test_untouched": true,
+      "independent_check": 0,
+      "patch": true,
+      "command_exits": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "requests": 8,
+      "validated_receipts": false,
+      "efforts": [
+        "max"
+      ],
+      "unexpected_errors": 0
+    }
+  },
+  "app_server": [
+    {
+      "model": "deepseek-flash",
+      "source_id": "b67817f7ea54c023df07",
+      "modalities": [
+        "text",
+        "image"
+      ],
+      "same_server_threads": 2,
+      "answer_ownership": true,
+      "overlap_ms": 1167,
+      "completed_receipts": 2
+    },
+    {
+      "model": "deepseek-v4-pro",
+      "source_id": "b67817f7ea54c023df07",
+      "modalities": [
+        "text"
+      ],
+      "same_server_threads": 2,
+      "answer_ownership": true,
+      "overlap_ms": 2879,
+      "completed_receipts": 2
+    }
+  ]
+}
