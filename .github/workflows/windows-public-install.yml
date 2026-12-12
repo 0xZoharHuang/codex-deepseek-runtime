@@ -35,12 +35,21 @@ on:
         description: Optional reviewed codex/ branch before the tag exists
         required: false
         type: string
+      native_run_id:
+        description: Optional Windows producer Actions run ID for pre-release archive verification
+        required: false
+        type: string
+      native_commit:
+        description: Exact producer commit required with native_run_id
+        required: false
+        type: string
 permissions:
   contents: read
+  actions: read
 jobs:
   verify:
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 50
     env:
       RELEASE_TAG: ${{ inputs.release_tag }}
       RELEASE_COMMIT: ${{ inputs.commit }}
@@ -49,6 +58,8 @@ jobs:
       RELEASE_SOURCE_ID: ${{ inputs.source_id }}
       RELEASE_ARCHIVE_TAG: ${{ inputs.archive_tag }}
       RELEASE_CANDIDATE_BRANCH: ${{ inputs.candidate_branch }}
+      RELEASE_NATIVE_RUN_ID: ${{ inputs.native_run_id }}
+      RELEASE_NATIVE_COMMIT: ${{ inputs.native_commit }}
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PIP_NO_CACHE_DIR: "1"
       PYTHONDONTWRITEBYTECODE: "1"
@@ -60,6 +71,15 @@ jobs:
         with:
           python-version: "3.13.3"
           architecture: x64
+      - name: Verify Windows producer and archive from the exact candidate build
+        if: ${{ inputs.native_run_id != '' || inputs.native_commit != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -I -B ci/windows_candidate_archive.py --output "$env:RUNNER_TEMP/cds-candidate"
       - name: Prepare verifier and anonymous consumer checkout
         shell: pwsh
         run: |
@@ -67,7 +87,11 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Disposable hosted Windows required' }
           $source = Join-Path $env:RUNNER_TEMP 'cds-public-tag'
-          python -I -B ci/qualify_installed_release.py --prepare-windows-public-source $source
+          $archive = @()
+          if ($env:RELEASE_NATIVE_RUN_ID) {
+            $archive = @('--native-archive', "$env:RUNNER_TEMP/cds-candidate/native.tar.gz")
+          }
+          python -I -B ci/qualify_installed_release.py --prepare-windows-public-source $source @archive
           python -m venv "$env:RUNNER_TEMP/cds-verifier"
           $python = "$env:RUNNER_TEMP/cds-verifier/Scripts/python.exe"
           & $python -I -m pip install --only-binary=:all: --require-hashes -r "$source/requirements.lock"
@@ -77,7 +101,20 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          & "$env:RUNNER_TEMP/cds-verifier/Scripts/python.exe" -I -B ci/qualify_installed_release.py --public-windows-source "$env:RUNNER_TEMP/cds-public-tag" --root "$env:RUNNER_TEMP/cds-install" --evidence "$env:RUNNER_TEMP/cds-public-evidence"
+          $archive = @()
+          if ($env:RELEASE_NATIVE_RUN_ID) {
+            $archive = @('--native-archive', "$env:RUNNER_TEMP/cds-candidate/native.tar.gz")
+          }
+          & "$env:RUNNER_TEMP/cds-verifier/Scripts/python.exe" -I -B ci/qualify_installed_release.py --public-windows-source "$env:RUNNER_TEMP/cds-public-tag" --root "$env:RUNNER_TEMP/cds-install" --evidence "$env:RUNNER_TEMP/cds-public-evidence" @archive
+      - name: Verify candidate credentials and Code Mode in an ordinary Windows logon
+        if: ${{ inputs.native_run_id != '' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $evidence = "$env:RUNNER_TEMP/cds-public-evidence"
+          Copy-Item "$env:RUNNER_TEMP/cds-candidate/producer.json" $evidence
+          & "$env:RUNNER_TEMP/cds-verifier/Scripts/python.exe" -I -B ci/verify_windows_platform_credential.py --source "$env:RUNNER_TEMP/cds-public-tag" --native-archive "$env:RUNNER_TEMP/cds-candidate/native.tar.gz" --output "$evidence/ordinary-credential.json"
       - name: Check reasoning replay, Files capacity, failover and native search
         if: ${{ github.sha == inputs.commit }}
         shell: pwsh
@@ -97,10 +134,17 @@ jobs:
           & $python -I -B -c "import sys; sys.path.insert(0, '.'); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))" -p pytest_asyncio.plugin -W error -q -p no:cacheprovider --basetemp "$env:RUNNER_TEMP/cds-provenance-pytest" --junitxml "$evidence/request-provenance.xml" tests/test_native_metadata_boundary.py tests/test_native_runtime_context_guard.py tests/test_native_peer_trace.py tests/test_native_request_metadata.py tests/test_trace_fault_isolation.py
           & $python -I -B -c "import sys; sys.path.insert(0, '.'); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))" -p pytest_asyncio.plugin -W error -q -p no:cacheprovider --basetemp "$env:RUNNER_TEMP/cds-stream-commit-pytest" --junitxml "$evidence/stream-commit.xml" tests/test_stream_commit_boundary.py tests/test_gateway_disconnect.py tests/test_gateway_observed_identity.py tests/test_incomplete_output.py tests/test_incomplete_unknown_identity.py tests/test_native_dispatch.py
           & $python -I -B -c "import sys; sys.path.insert(0, '.'); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))" -p pytest_asyncio.plugin -W error -q -p no:cacheprovider --basetemp "$env:RUNNER_TEMP/cds-native-search-pytest" --junitxml "$evidence/native-search.xml" tests/test_alpha_search.py tests/test_web_config_newlines.py tests/test_replay_provenance.py tests/test_credentials.py
+          if ($env:RELEASE_NATIVE_RUN_ID) {
+            & $python -I -B -c "import sys; sys.path.insert(0, '.'); import pytest; raise SystemExit(pytest.main(sys.argv[1:]))" -p pytest_asyncio.plugin -W error -q -p no:cacheprovider --basetemp "$env:RUNNER_TEMP/cds-direct-pytest" --junitxml "$evidence/direct.xml" tests/test_platform_direct.py tests/test_official_acceptance.py ci/test_windows_candidate_archive.py ci/test_installed_release.py
+            [xml]$direct = Get-Content -LiteralPath "$evidence/direct.xml" -Raw
+            if (-not $direct.SelectNodes('//testcase').Count -or $direct.SelectNodes('//skipped|//failure|//error').Count) {
+              throw 'Direct candidate test coverage is incomplete'
+            }
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: windows-public-install-${{ env.RELEASE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ inputs.native_run_id != '' && 'windows-candidate-install' || 'windows-public-install' }}-${{ env.RELEASE_TAG }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cds-public-evidence/
           if-no-files-found: error
           retention-days: 14

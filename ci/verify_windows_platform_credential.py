@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
+import xml.etree.ElementTree as ET
 import traceback
 import urllib.error
 import urllib.request
@@ -37,11 +39,13 @@ def run(command, *, cwd, env, timeout):
                           encoding='utf-8', errors='replace', timeout=timeout)
 
 
-def assert_backend(entry, work, env, home, backend, secrets_to_check):
+def assert_backend(entry, work, env, home, backend, secrets_to_check, *, model=None):
     import psutil
     from codex_deepseek.processes import matches
 
-    process = run([entry, 'runtime', 'status'], cwd=work, env=env, timeout=180)
+    route = ['--platform', model] if model else []
+    process = run([entry, *route, 'runtime', 'status'], cwd=work,
+                  env={**env, 'CODEX_DEEPSEEK_HOME': str(home)}, timeout=180)
     require(process.returncode == 0, f'Installed runtime status failed ({process.returncode})')
     report = json.loads(process.stdout)
     require(report['web_search_backend'] == backend, 'Installed runtime selected the wrong web backend')
@@ -57,8 +61,27 @@ def assert_backend(entry, work, env, home, backend, secrets_to_check):
     auth = {'Authorization': 'Bearer ' + descriptor['token']}
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with client.open(urllib.request.Request(base + '/health', headers=auth), timeout=4) as response:
-        require(json.load(response)['standalone_web_search'] is descriptor['standalone_web_search'],
+        health = json.load(response)
+        require(health['standalone_web_search'] is descriptor['standalone_web_search'],
                 'Authenticated worker health did not match admission')
+    if model:
+        policy = tomllib.loads((home / 'runtime-policy/config.toml').read_text(encoding='utf-8'))
+        catalog = Path(policy['model_catalog_json']).resolve()
+        require(catalog.is_relative_to(home) and catalog == Path(report['model_catalog']).resolve(),
+                'Direct model catalog is outside the employee home')
+        item, = json.loads(catalog.read_text(encoding='utf-8'))['models']
+        require(report['model'] == health['model'] == descriptor['platform_model'] == policy['model'] == model
+                and item['slug'] == item['auto_review_model_override'] == model
+                and policy['memories']['extract_model'] == policy['memories']['consolidation_model'] == model,
+                'Platform auxiliary or primary model differs from the selected model')
+        require(report['provider'] == health['provider'] == 'deepseek-platform'
+                and report['endpoint'] == 'https://api.deepseek.com/responses'
+                and not health['fallbacks'] and not report['fallbacks']
+                and (home / 'provider-state/model-route').read_text(encoding='utf-8') == model,
+                'Direct model and provider binding mismatch')
+        require(item['input_modalities'] == (['text', 'image'] if model == 'deepseek-flash' else ['text'])
+                and 'code_mode' in item['experimental_supported_tools'] and not item.get('tool_mode'),
+                'Direct model capabilities differ from the installed profile')
     if backend == 'deepseek-standalone':
         # The local handler rejects invalid native input before any upstream request.
         request = urllib.request.Request(base + '/v1/alpha/search', data=b'{}',
@@ -187,6 +210,13 @@ def child_verify(args):
         proof['stage'] = 'standalone_installed_runtime'
         assert_backend(entry, args.root, os.environ, home, 'deepseek-standalone',
                        (openrouter, platform, rotated, override))
+        if args.native_archive:
+            proof['stage'] = 'direct_model_binding'
+            proof['platform_models'] = []
+            for model in ('deepseek-flash', 'deepseek-v4-pro'):
+                assert_backend(entry, args.root, os.environ, home / model, 'deepseek-standalone',
+                               (openrouter, platform, rotated, override), model=model)
+                proof['platform_models'].append(model)
         proof.update(status='passed', installed_status='deepseek-standalone',
                      native_alpha_route_verified=True, upstream_credentials_in_runtime_artifacts=False,
                      owned_gateway_retired=True)
@@ -214,6 +244,35 @@ def child_verify(args):
     require(proof['status'] == 'passed', 'The fixture could not remove its temporary credentials')
 
 
+def verify_code_mode(args, actor, release):
+    """Run the native update_plan fixture as this ordinary user with no external requests."""
+    source = args.source
+    qa = args.root / 'qa'
+    setup = run([sys.executable, '-I', '-m', 'pip', 'install', '--target', str(qa),
+                 '--only-binary=:all:', '--require-hashes', '-r', str(source / 'ci/requirements-test.lock')],
+                cwd=args.root, env=os.environ, timeout=180)
+    require(setup.returncode == 0, 'Ordinary test-only dependencies failed to install')
+    package = Path(json.loads((release / 'installation.json').read_bytes())['native_package'])
+    env = dict(os.environ, CODEX_DEEPSEEK_TEST_CLI_BINARY=str(package / 'bin/codex.exe'),
+               CODEX_DEEPSEEK_TEST_HTTP_BINARY=str(package / 'bin/codex-http-transport.exe'),
+               PYTEST_DISABLE_PLUGIN_AUTOLOAD='1', PYTHONDONTWRITEBYTECODE='1')
+    require(shutil.which('git', path=env['PATH']), 'The ordinary account must have Git on PATH')
+    bootstrap = ('import sys; sys.path.insert(0, sys.argv.pop(1)); sys.path.append(sys.argv.pop(1)); '
+                 'import pytest; raise SystemExit(pytest.main(sys.argv[1:]))')
+    junit = args.root / 'code-mode.xml'
+    result = run([actor, '-I', '-B', '-c', bootstrap, str(source), str(qa),
+                  '-p', 'pytest_asyncio.plugin', '-W', 'error', '-q', '-p', 'no:cacheprovider',
+                  '--basetemp', str(args.root / 'cases'), '--junitxml', str(junit),
+                  'tests/test_native_code_mode_catalog.py'], cwd=source, env=env, timeout=240)
+    require(result.returncode == 0, 'Native Code Mode fixture failed under the ordinary account')
+    cases = list(ET.parse(junit).iter('testcase'))
+    require(len(cases) >= 4,
+            'Native Code Mode fixture did not collect every profile')
+    require(not any(case.find(tag) is not None for case in cases for tag in ('skipped', 'error', 'failure')),
+            'Native Code Mode fixture skipped or failed a case')
+    return [case.get('name') for case in cases]
+
+
 def child_install(args):
     for name in ENV_KEYS:
         os.environ.pop(name, None)
@@ -223,19 +282,37 @@ def child_install(args):
     install = args.root / 'installed'
     output = args.root / 'child-credential-evidence.json'
     try:
+        archive_args = ['--native-archive', str(args.native_archive)] if args.native_archive else []
         proc = run([sys.executable, '-I', '-B', str(args.source / 'install.py'),
-                    '--root', str(install), '--no-activate'], cwd=args.root, env=os.environ, timeout=240)
+                    '--root', str(install), '--no-activate', *archive_args], cwd=args.root, env=os.environ, timeout=240)
         if proc.returncode:
             write_receipt(output, {'status': 'failed', 'stage': 'ordinary_windows_install',
                                    'exit_code': proc.returncode, 'install_error_tail': proc.stderr[-1800:]})
         require(proc.returncode == 0, 'Immutable candidate install failed under the ordinary account')
         (release,) = (install / 'releases').iterdir()
         actor = release / 'venv/Scripts/python.exe'
-        probe = run([actor, '-I', '-B', __file__, '--verify', '--root', str(args.root)],
+        probe = run([actor, '-I', '-B', __file__, '--verify', '--root', str(args.root), *archive_args],
                     cwd=args.root, env=os.environ, timeout=390)
         if probe.returncode and not output.is_file():
             write_receipt(output, {'status': 'failed', 'stage': 'installed_verifier',
-                                   'exit_code': probe.returncode, 'actor_error_tail': probe.stderr[-1400:]})
+                                   'exit_code': probe.returncode})
+        require(probe.returncode == 0, 'Installed credential verifier failed')
+        if args.native_archive:
+            proof = json.loads(output.read_bytes())
+            require(proof['status'] == 'passed' and proof['credentials_removed'], 'Credential verification failed')
+            proof.update(stage='native_code_mode', status='failed')
+            write_receipt(output, proof)
+            proof['native_code_mode'] = verify_code_mode(args, actor, release)
+            proof.update(stage='complete', status='passed')
+            write_receipt(output, proof)
+    except Exception as error:
+        proof = json.loads(output.read_bytes()) if output.is_file() else {'stage': 'install'}
+        proof['status'] = 'failed'
+        proof['child_error'] = type(error).__name__
+        if isinstance(error, RuntimeError):
+            proof['child_stage_reason'] = str(error)
+        write_receipt(output, proof)
+        raise
     finally:
         # The installer protects these directories for its own Windows SID.
         # Retire them from the same account before the controller removes it.
@@ -299,6 +376,9 @@ def controller(args):
         with zipfile.ZipFile(archive) as bundle:
             bundle.extractall(source)
         archive.unlink()
+        if args.native_archive:
+            supplied = root / 'windows.tar.gz'
+            shutil.copyfile(args.native_archive, supplied)
         # The Git archive has committed bytes and cannot include runner secrets.
         script = source / 'ci/verify_windows_platform_credential.py'
         require(script.is_file(), 'Credential fixture is missing from the exact candidate archive')
@@ -319,6 +399,8 @@ def controller(args):
         actor = ProcessInfo()
         python = str(sys._base_executable)
         arguments = [python, '-I', '-B', str(script), '--child', '--source', str(source), '--root', str(work)]
+        if args.native_archive:
+            arguments.extend(['--native-archive', str(supplied)])
         argv = C.create_unicode_buffer(subprocess.list2cmdline(arguments))
         # Load the current person's profile and let Win32 construct its own environment.
         # A network-only logon has no Credential Manager set.
@@ -328,11 +410,16 @@ def controller(args):
         require(sid_of(kernel, security, actor.process) == expected_sid, 'Actor token did not match the ordinary account')
         proof['ordinary_windows_identity_verified'] = True
         proof['stage'] = 'wait_for_child_credential_proof'
-        require(kernel.WaitForSingleObject(actor.process, 630000) == 0, 'Ordinary credential fixture timed out')
+        require(kernel.WaitForSingleObject(actor.process, 1100000 if args.native_archive else 630000) == 0, 'Ordinary credential fixture timed out')
         child = work / 'child-credential-evidence.json'
         require(child.is_file(), 'Ordinary actor did not write an acceptance receipt')
         proof['child'] = json.loads(child.read_bytes())
         require(proof['child']['status'] == 'passed', 'Ordinary actor failed credential acceptance')
+        if args.native_archive:
+            require(proof['child']['source_id'] == os.environ['RELEASE_SOURCE_ID']
+                    and proof['child']['native_archive_sha256'] == os.environ['RELEASE_ARCHIVE_SHA256']
+                    and proof['child']['platform_models'] == ['deepseek-flash', 'deepseek-v4-pro']
+                    and proof['child']['native_code_mode'], 'Ordinary installation evidence differs from reviewed candidate')
         proof.update(status='passed', stage='cleanup')
     except Exception as error:
         proof['failure_type'] = type(error).__name__
@@ -364,6 +451,7 @@ def controller(args):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path)
+    parser.add_argument('--native-archive', type=Path)
     parser.add_argument('--root', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--child', action='store_true', help=argparse.SUPPRESS)

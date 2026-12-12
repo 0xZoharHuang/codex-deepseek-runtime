@@ -15,6 +15,7 @@ import threading
 import time
 import traceback
 import tomllib
+import zipfile
 
 SOURCE = Path(__file__).resolve().parents[1]
 
@@ -54,7 +55,7 @@ def validate_installed_origins(origins, release, source=SOURCE):
 
 def isolated_environment(home):
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("CODEX_", "CDS_", "OPENAI_", "OPENROUTER_",
+           if not k.startswith(("CODEX_", "CDS_", "OPENAI_", "OPENROUTER_", "DEEPSEEK_",
                                 "ANTHROPIC_", "GITHUB_", "ACTIONS_", "OTEL_", "PYTHON"))
            and k not in {"GH_TOKEN", "GITHUB_TOKEN", "VIRTUAL_ENV", "__PYVENV_LAUNCHER__"}}
     env.update(CODEX_DEEPSEEK_HOME=str(home), PYTHONDONTWRITEBYTECODE="1",
@@ -162,19 +163,26 @@ def windows_public_refs():
     return ref, ref, archive_tag
 
 
-def check_direct_windows_runner():
+def check_direct_windows_runner(*, artifact=False):
     import urllib.request
 
     if (os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or sys.platform != "win32"
-            or os.environ.get("GITHUB_REPOSITORY") != "0xZoharHuang/codex-deepseek-runtime"
-            or os.environ.get("GITHUB_REF") != "refs/heads/main"):
+            or os.environ.get("GITHUB_REPOSITORY") != "0xZoharHuang/codex-deepseek-runtime"):
+        raise ValueError("Use a disposable hosted Windows runner for this repository")
+    if artifact:
+        ref, _, _ = windows_public_refs()
+        if (not ref.startswith("refs/heads/codex/") or os.environ.get("GITHUB_REF") != ref
+                or os.environ.get("GITHUB_SHA") != os.environ["RELEASE_COMMIT"]
+                or not os.environ.get("RELEASE_NATIVE_RUN_ID")):
+            raise ValueError("Artifact installation requires the exact reviewed candidate branch and commit")
+    elif os.environ.get("GITHUB_REF") != "refs/heads/main":
         raise ValueError("Use the trusted main workflow on a disposable hosted Windows runner")
     if {"http", "https", "all"} & urllib.request.getproxies().keys():
         raise ValueError("Direct consumer gate requires a runner without a proxy")
 
 
-def prepare_windows_public_source(source):
-    check_direct_windows_runner()
+def prepare_windows_public_source(source, *, artifact=False):
+    check_direct_windows_runner(artifact=artifact)
     remote_ref, local_ref, _ = windows_public_refs()
     env = isolated_environment(source)
     env["GIT_TERMINAL_PROMPT"] = "0"
@@ -223,6 +231,130 @@ def windows_public_pin(source, env):
                       "manifest_sha256": sha(manifest_path), "direct_transport": True}
 
 
+LINUX_TARGET = "x86_64-unknown-linux-gnu"
+NATIVE_WORKFLOW = ".github/workflows/native-platform-qualification.yml"
+LINUX_PRODUCER_STEPS = (
+    "Build the pinned native package",
+    "Qualify actual State migration EOL compatibility",
+    "Qualify actual Guardian provider transport and cancellation",
+    "Qualify actual restored-call and byte-prefix capacity",
+    "Retain package provenance and original failures",
+    "Upload bounded qualification artifacts",
+)
+
+
+def linux_producer(run, jobs, artifacts, run_id, head):
+    """Admit the completed Linux build even if another matrix job is still running."""
+    from ci import reuse_qualified_native as reuse
+    from ci.reuse_native import REPOSITORY
+
+    attempt = run["run_attempt"]
+    repository_id = 1427487253
+    if (run["id"] != run_id or run["head_sha"] != head or run["path"] != NATIVE_WORKFLOW
+            or run["workflow_id"] != 393598628
+            or run["event"] != "workflow_dispatch" or type(attempt) is not int or attempt < 1
+            or run["repository"]["full_name"] != REPOSITORY or run["repository"]["id"] != repository_id
+            or run["head_repository"]["id"] != repository_id or run["head_repository"]["full_name"] != REPOSITORY
+            or (run["status"], run["conclusion"]) not in {
+                ("in_progress", None), ("completed", "success"), ("completed", "failure")}):
+        raise ValueError("Unexpected Linux native workflow, repository, run or commit")
+    job, = [row for row in jobs if row["name"] == "linux-x64"]
+    if (job["run_id"] != run_id or job["head_sha"] != head or job["run_attempt"] != attempt
+            or job["status"] != "completed" or job["conclusion"] not in {"success", "failure"}):
+        raise ValueError("Linux producer job identity or completion differs")
+    # The new checkout reruns transport, recovery and adapter tests. Preserve any
+    # earlier failures and require the native-only build gates which it cannot rerun.
+    steps = {s["name"]: s for s in job["steps"]}
+    if len(steps) != len(job["steps"]) or any(
+        steps.get(name, {}).get("status") != "completed" or steps[name]["conclusion"] != "success"
+        for name in LINUX_PRODUCER_STEPS
+    ):
+        raise ValueError("Required Linux producer step missing or unsuccessful")
+    name = f"cds-linux-x64-{head}-{attempt}"
+    artifact, = [row for row in artifacts if row["name"] == name]
+    if (not re.fullmatch(r"sha256:[a-f0-9]{64}", artifact["digest"])
+            or type(artifact["id"]) is not int or artifact["id"] < 1):
+        raise ValueError("Invalid producer artifact identity or SHA256")
+    pins = {"repository_id": repository_id, "run_id": run_id, "producer_commit": head}
+    pin = {"artifact_id": artifact["id"], "artifact_name": name,
+           "zip_bytes": artifact["size_in_bytes"], "zip_sha256": artifact["digest"][7:]}
+    reuse.validate_artifact(artifact, pins, pin)
+    return {**pins, **pin, "workflow": NATIVE_WORKFLOW, "workflow_id": run["workflow_id"], "run_attempt": attempt,
+            "producer_job_id": job["id"], "producer_job_conclusion": job["conclusion"],
+            "producer_steps": {name: step["conclusion"] for name, step in steps.items()}}
+
+
+def linux_archive(directory, provenance, manifest, recipe):
+    """Use the exact retained tarball, with every member attested by the reviewed manifest."""
+    from ci import reuse_qualified_native as reuse
+    from ci.reuse_native import REPOSITORY
+    from package_native import manifest_from_existing_archive
+
+    source = directory / "artifact.zip"
+    descriptor = manifest["archive"]
+    version = manifest["distribution_version"]
+    filename = f"codex-deepseek-native-{version}-{LINUX_TARGET}.tar.gz"
+    if (manifest["target"] != LINUX_TARGET or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+            or descriptor["filename"] != filename
+            or descriptor["url"] != f"https://github.com/{REPOSITORY}/releases/download/v{version}/{filename}"):
+        raise ValueError("Unexpected reviewed Linux archive target, filename or release URL")
+    with zipfile.ZipFile(source) as bundle:
+        size = bundle.getinfo("native-package.tar.gz").file_size
+        if not 0 < size <= reuse.MAX_SOURCE_BYTES:
+            raise ValueError("Linux native package exceeds the retained artifact bound")
+    retained, _ = reuse.zip_inputs(
+        source, {**provenance, "archive_bytes": size, "archive_sha256": descriptor["sha256"]},
+        {**provenance, "recipe_bytes": recipe.stat().st_size, "recipe_sha256": sha(recipe)}, directory)
+    archive = retained.rename(directory / filename)
+    generated = manifest_from_existing_archive(
+        archive, directory / "verified-manifest.json", descriptor["url"], expected_target=LINUX_TARGET,
+        archive_sha256=descriptor["sha256"], archive_size=size)
+    if generated != manifest:
+        raise ValueError("Linux package differs from the reviewed manifest or file inventory")
+    return archive
+
+
+def prepare_linux_candidate(directory, evidence):
+    sys.path.insert(0, str(SOURCE))
+    from ci import reuse_qualified_native as reuse
+    from ci.reuse_native import REPOSITORY
+    from ci.reuse_retained_native import download_artifact
+    from install import runtime_manifest
+
+    if (os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+            or os.environ.get("GITHUB_REPOSITORY") != REPOSITORY
+            or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or sys.platform != "linux" or platform.machine() != "x86_64"
+            or directory.parent != Path(os.environ["RUNNER_TEMP"]).resolve()):
+        raise ValueError("Use this repository's disposable Linux x64 candidate runner")
+    run_id = os.environ["LINUX_RUN_ID"]
+    head = os.environ["LINUX_HEAD_SHA"]
+    digest = os.environ["LINUX_MANIFEST_SHA256"]
+    if (not re.fullmatch(r"[1-9][0-9]{0,19}", run_id) or not re.fullmatch(r"[a-f0-9]{40}", head)
+            or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+        raise ValueError("Required exact Linux producer run, commit and manifest SHA256")
+    path = SOURCE / "native" / f"runtime-{LINUX_TARGET}.json"
+    if path.is_symlink() or sha(path) != digest:
+        raise ValueError("Checked-out Linux candidate manifest SHA256 differs")
+    manifest = runtime_manifest()
+    directory.mkdir()
+    token = os.environ.pop("GITHUB_TOKEN")
+    base = f"repos/{REPOSITORY}/actions/"
+    url = base + "runs/" + run_id
+    run = reuse.api_get(url, token)
+    jobs = reuse.api_get(url + "/jobs?per_page=100", token)["jobs"]
+    artifacts = reuse.api_get(url + "/artifacts?per_page=100", token)["artifacts"]
+    origin = linux_producer(run, jobs, artifacts, int(run_id), head)
+    location = reuse.api_get(base + f"artifacts/{origin['artifact_id']}/zip", token, redirect=True)
+    download_artifact(location, directory / "artifact.zip", origin["zip_sha256"], origin["zip_bytes"])
+    archive = linux_archive(directory, origin, manifest, SOURCE / "native/runtime-overlays.json")
+    write(evidence, {**origin, "candidate_commit": os.environ["GITHUB_SHA"], "manifest_sha256": digest,
+                     "archive_sha256": sha(archive), "verified_files": len(manifest["files"]),
+                     "repacked": False, "public_download": False})
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
+        stream.write(f"archive={archive}\n")
+
+
 def windows_installed_identity(source, release, root, installation, manifest):
     # Use the tagged installer's complete physical package verifier, including
     # reparse, hardlink, extra-file and missing-file checks.
@@ -250,10 +382,15 @@ def main():
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--prepare-windows-public-source", type=Path)
     parser.add_argument("--public-windows-source", type=Path)
+    parser.add_argument("--native-archive", type=Path, help="Verified pre-release artifact; never counts as public download")
     parser.add_argument("--ipc-worker", type=Path)
+    parser.add_argument("--prepare-linux-candidate", type=Path)
     args = parser.parse_args()
+    if args.prepare_linux_candidate:
+        prepare_linux_candidate(args.prepare_linux_candidate.resolve(), args.evidence)
+        return 0
     if args.prepare_windows_public_source:
-        prepare_windows_public_source(args.prepare_windows_public_source.resolve())
+        prepare_windows_public_source(args.prepare_windows_public_source.resolve(), artifact=args.native_archive is not None)
         return 0
     if args.ipc_worker:
         return ipc_worker(args.ipc_worker)
@@ -272,7 +409,7 @@ def main():
     from ci.qualify_native import run_observed, package_identity
     record = {"status": "running", "platform": platform.platform(),
               "root": str(root), "normal_manifest_override": False,
-              "native_archive_override": False, "model_requests": 0,
+              "native_archive_override": args.native_archive is not None, "model_requests": 0,
               "native_builds": 0, "processes": []}
     def run(label, argv, env, timeout):
         with (evidence/(label+".log")).open("wb") as log:
@@ -284,11 +421,19 @@ def main():
     try:
         env = isolated_environment(root/"codex-home")
         if windows:
-            check_direct_windows_runner()
+            check_direct_windows_runner(artifact=args.native_archive is not None)
             manifest, pin = windows_public_pin(source, env)
             record.update(pin)
-        run("install", [sys.executable, "-I", "-B", str(source/"install.py"),
-                        "--root", str(root), "--no-activate"], env, 900)
+        install = [sys.executable, "-I", "-B", str(source/"install.py"), "--root", str(root), "--no-activate"]
+        if args.native_archive is not None:
+            archive = args.native_archive.resolve(strict=True)
+            if not windows:
+                from install import runtime_manifest
+                manifest = runtime_manifest()
+            if args.native_archive.is_symlink() or not archive.is_file() or sha(archive) != manifest["archive"]["sha256"]:
+                raise ValueError("Candidate bytes differ from the current native manifest")
+            install.extend(["--native-archive", str(archive)])
+        run("install", install, env, 900)
         releases = [p for p in (root/"releases").iterdir() if (p/"installation.json").is_file()]
         if len(releases) != 1:
             raise ValueError("Expected exactly one fresh normal installation")
@@ -297,6 +442,9 @@ def main():
         package = Path(installation["native_package"])
         if windows:
             identity = windows_installed_identity(source, release, root, installation, manifest)
+            if args.native_archive is not None:
+                identity["producer"] = package_identity(package)
+                identity["supplied_archive_sha256"] = identity.pop("downloaded_archive_sha256")
             entry, python = release/"venv/Scripts/codex-deepseek.exe", release/"venv/Scripts/python.exe"
         else:
             identity = package_identity(package)
@@ -332,7 +480,7 @@ def main():
                         or manifest["upstream_version"] not in ipc["initialize"]["userAgent"]
                         or manifest["upstream_version"] not in (evidence/"version.log").read_text(encoding="utf-8")):
             raise RuntimeError("Installed CLI/native app-server version or platform mismatch")
-        status = ("passed_reviewed_candidate_install" if record.get("source_kind") == "candidate_branch"
+        status = ("passed_reviewed_candidate_install" if args.native_archive is not None or record.get("source_kind") == "candidate_branch"
                   else "passed_normal_public_install")
         record.update(status=status, package=identity,
                       native_package=str(package), installation_sha256=sha(release/"installation.json"),

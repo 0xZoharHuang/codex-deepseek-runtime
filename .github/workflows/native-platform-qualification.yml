@@ -74,8 +74,9 @@ jobs:
           $toolchain = (Get-Content native/runtime-overlays.json -Raw | ConvertFrom-Json).build_toolchain
           rustup toolchain install $toolchain --profile minimal
           python -I -B build_native.py --work D:/cds-build --output D:/cds-package --jobs 3 2>&1 | Tee-Object "$artifact/build.log"
-          $archive = 'codex-deepseek-native-0.8.0-x86_64-pc-windows-msvc.tar.gz'
-          python -I -B package_native.py --package D:/cds-package --archive "$artifact/$archive" --manifest "$artifact/runtime-x86_64-pc-windows-msvc.json" --url "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v0.8.0/$archive"
+          $version = python -I -B -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          $archive = "codex-deepseek-native-$version-x86_64-pc-windows-msvc.tar.gz"
+          python -I -B package_native.py --package D:/cds-package --archive "$artifact/$archive" --manifest "$artifact/runtime-x86_64-pc-windows-msvc.json" --url "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v$version/$archive"
           & D:/cds-package/bin/codex.exe --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
@@ -209,5 +210,8 @@ jobs:
       pin_file: ${{ inputs.retained_pin == 'macos-p35-f958' && 'ci/retained-native-build-p35-f958.json' || 'ci/qualified-native-build-0.6.9.json' }}
 
   installed:
+    permissions:
+      contents: read
+      actions: read
     if: ${{ inputs.normal_install == true }}
     uses: ./.github/workflows/installed-release-qualification.yml

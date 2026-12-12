@@ -1,9 +1,23 @@
 name: Installed release qualification
 on:
   workflow_dispatch:
+    inputs:
+      linux_run_id:
+        description: Optional native-platform-qualification.yml run ID for a Linux pre-release install
+        type: string
+        required: false
+      linux_head_sha:
+        description: Exact 40-character commit of the Linux producer run
+        type: string
+        required: false
+      linux_manifest_sha256:
+        description: Reviewed SHA256 of the candidate Linux runtime manifest in this checkout
+        type: string
+        required: false
   workflow_call:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: cds-installed-release-${{ github.ref }}
   cancel-in-progress: false
@@ -11,14 +25,12 @@ jobs:
   qualify:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - label: macos-arm64
-            runner: macos-26
-            architecture: arm64
-          - label: linux-x64
-            runner: ubuntu-24.04
-            architecture: x64
+      matrix: >-
+        ${{ fromJSON(
+          (inputs.linux_run_id || inputs.linux_head_sha || inputs.linux_manifest_sha256)
+          && '{"include":[{"label":"linux-x64","runner":"ubuntu-24.04","architecture":"x64"}]}'
+          || '{"include":[{"label":"macos-arm64","runner":"macos-26","architecture":"arm64"},{"label":"linux-x64","runner":"ubuntu-24.04","architecture":"x64"}]}'
+        ) }}
     name: installed-${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -26,6 +38,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PIP_NO_CACHE_DIR: "1"
+      CDS_LINUX_CANDIDATE: ${{ (inputs.linux_run_id || inputs.linux_head_sha || inputs.linux_manifest_sha256) && 'yes' || 'no' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -56,11 +69,38 @@ jobs:
           echo "$RUNNER_TEMP/cds-qa-venv/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/cds-qa-venv/bin/python" -m pip install --only-binary=:all: --require-hashes -r ci/requirements-test.lock
           "$RUNNER_TEMP/cds-qa-venv/bin/python" -m pip install --no-deps --no-build-isolation .
-      - name: Normal public install and wrapper IPC
+      - name: Check candidate provenance and archive rejection cases
+        if: env.CDS_LINUX_CANDIDATE == 'yes'
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
         shell: bash
         run: |
           set -euo pipefail
-          python -I -B ci/qualify_installed_release.py --root "$RUNNER_TEMP/cds-normal-install" --evidence "$RUNNER_TEMP/cds-installed-evidence/install"
+          python -I -B -m pytest -p pytest_asyncio.plugin -W error -o asyncio_default_fixture_loop_scope=function ci/test_linux_candidate_install.py ci/test_installed_release.py tests/test_package_native_existing.py -p no:cacheprovider -q --junitxml "$RUNNER_TEMP/cds-installed-evidence/candidate-checks.xml"
+      - name: Verify the original Linux build and the reviewed candidate manifest
+        id: candidate
+        if: env.CDS_LINUX_CANDIDATE == 'yes'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          LINUX_RUN_ID: ${{ inputs.linux_run_id }}
+          LINUX_HEAD_SHA: ${{ inputs.linux_head_sha }}
+          LINUX_MANIFEST_SHA256: ${{ inputs.linux_manifest_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -I -B ci/qualify_installed_release.py --prepare-linux-candidate "$RUNNER_TEMP/cds-linux-input" --evidence "$RUNNER_TEMP/cds-installed-evidence/linux-origin.json"
+      - name: Install the selected native package and verify wrapper IPC
+        env:
+          CDS_REVIEWED_ARCHIVE: ${{ steps.candidate.outputs.archive }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$CDS_LINUX_CANDIDATE" == yes ]]; then
+            test -f "$CDS_REVIEWED_ARCHIVE"
+            args+=(--native-archive "$CDS_REVIEWED_ARCHIVE")
+          fi
+          python -I -B ci/qualify_installed_release.py --root "$RUNNER_TEMP/cds-normal-install" --evidence "$RUNNER_TEMP/cds-installed-evidence/install" "${args[@]}"
       - name: Exact source archive for existing offline checks
         shell: bash
         run: |
