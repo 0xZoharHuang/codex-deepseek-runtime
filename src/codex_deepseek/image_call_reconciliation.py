@@ -13,13 +13,15 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-from .protocol import MODEL
+from .protocol import MODEL, UPSTREAM_MODEL
 from .platforms import sqlite_filename
 from .image_provider import atomic_write as _atomic_write
 from .image_maintenance import retry_after_seconds
 from .image_transport import _file_lock, _strict_json, _private_directory
 
 
+# Receipts written before the upstream snapshot moved still name the earlier one.
+UPSTREAM_MODELS = frozenset({MODEL, UPSTREAM_MODEL})
 PROVIDERS = {'deepseek': 'DeepSeek', 'morph/fp8': 'Morph', 'primeintellect': 'PrimeIntellect'}
 RESPONSE_ID = re.compile(r'(?:gen|resp)[-_][A-Za-z0-9_-]{1,220}\Z')
 HEX = re.compile(r'[0-9a-f]{64}\Z')
@@ -89,11 +91,11 @@ def generation_terminal(evidence, receipt):
         or observed.get('cancelled') is not False):
         return None
     if identity.get('status')=='exact_id':
-        if observed.get('model')!=MODEL:return None
+        if observed.get('model')!=receipt['requested_upstream_model']:return None
     elif identity.get('status')=='verified_canonical_alias':
         proof=identity.get('proof');metadata=proof.get('metadata') if isinstance(proof,dict) else None
         if (not isinstance(metadata,dict) or proof.get('http_status')!=200
-            or metadata.get('id')!=MODEL or not isinstance(metadata.get('canonical_slug'),str)
+            or metadata.get('id')!=receipt['requested_upstream_model'] or not isinstance(metadata.get('canonical_slug'),str)
             or not metadata['canonical_slug'] or observed.get('model')!=metadata['canonical_slug']
             or not isinstance(proof.get('raw_sha256'),str) or not HEX.fullmatch(proof['raw_sha256'])):
             return None
@@ -193,7 +195,7 @@ async def reconcile_image_calls(transport, receipt_path: Path, state_path: Path,
                     image=(receipt.get('adaptations') or {}).get('image_transport')
                     if not isinstance(image,dict) or not isinstance(image.get('preparation'),dict) or image['preparation'].get('credential_scope')!=scope:
                         result['unknown']+=1;continue
-                    if receipt['requested_upstream_model']!=MODEL or receipt['requested_provider'] not in PROVIDERS:
+                    if receipt['requested_upstream_model'] not in UPSTREAM_MODELS or receipt['requested_provider'] not in PROVIDERS:
                         result['unknown']+=1;continue
                     response_id=image.get('provider_response_id') or receipt.get('response_id')
                     if not isinstance(response_id,str) or not RESPONSE_ID.fullmatch(response_id):

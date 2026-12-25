@@ -2,7 +2,7 @@
 import json
 import pytest
 from aiohttp import web
-from codex_deepseek.protocol import MODEL, encode_sse
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL, encode_sse
 ID = "gen-terminal-identity-offline"
 
 import os
@@ -52,7 +52,7 @@ async def run_case(fake_upstream, tmp_path, value, *, stream, damage=None, heade
 
 
 def envelope(status="completed", identity="model"):
-    value = {"id": ID, "status": status, "model": MODEL, "output": [], "error": None}
+    value = {"id": ID, "status": status, "model": UPSTREAM_MODEL, "output": [], "error": None}
     if identity == "model": value["model"] = "other/model"
     else: value["provider"] = "unrequested-provider"
     if status == "completed":
@@ -62,7 +62,7 @@ def envelope(status="completed", identity="model"):
 
 
 def frames_for(value, damage=None):
-    created = {"type": "response.created", "response": {"id": ID, "model": MODEL, "status": "in_progress"}}
+    created = {"type": "response.created", "response": {"id": ID, "model": UPSTREAM_MODEL, "status": "in_progress"}}
     terminal = {"type": "response." + value["status"], "response": value}
     if damage == "created_unknown": created["response"]["model"] = "unknown"
     elif damage == "flat_error": terminal = {"type": "error", "code": "synthetic_error", "message": "failure without a terminal response"}

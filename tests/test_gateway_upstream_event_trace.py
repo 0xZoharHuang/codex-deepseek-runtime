@@ -9,7 +9,7 @@ import pytest
 
 import codex_deepseek.gateway as module
 from codex_deepseek.gateway import Gateway, Store
-from codex_deepseek.protocol import MODEL, encode_sse
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL, encode_sse
 from test_gateway import fake_upstream
 
 KEY = "UPSTREAM-TRACE-KEY"
@@ -19,7 +19,7 @@ IDENTIFIER = "gen-upstream-trace-fixture"
 
 def completed():
     return {"type": "response.completed", "response": {
-        "id": IDENTIFIER, "status": "completed", "model": MODEL, "output": []}}
+        "id": IDENTIFIER, "status": "completed", "model": UPSTREAM_MODEL, "output": []}}
 
 
 async def exercise(fake_upstream, tmp_path, monkeypatch, wire, *, enabled):
@@ -64,7 +64,7 @@ async def test_observation_is_absent_without_explicit_trace(fake_upstream, tmp_p
 
 
 async def test_receipt_trace_has_one_mib_ceiling_and_explicit_truncation(fake_upstream, tmp_path, monkeypatch):
-    large = {"type": "response.created", "response": {"id": IDENTIFIER, "model": MODEL},
+    large = {"type": "response.created", "response": {"id": IDENTIFIER, "model": UPSTREAM_MODEL},
              "padding": "x" * (1024 * 1024 + 1024)}
     trace, row, events = await exercise(fake_upstream, tmp_path, monkeypatch,
                                       encode_sse(large) + encode_sse(completed()), enabled=True)
@@ -74,7 +74,7 @@ async def test_receipt_trace_has_one_mib_ceiling_and_explicit_truncation(fake_up
     captured = [json.loads(line) for line in raw.splitlines()]
     assert len(captured) == 1 and captured[0]["_codex_trace"]["truncated"] is True
     assert captured[0]["response_summary"]["id"] == IDENTIFIER
-    assert captured[0]["response_summary"]["model"] == MODEL
+    assert captured[0]["response_summary"]["model"] == UPSTREAM_MODEL
 
 
 async def test_event_trace_storage_failure_does_not_change_forward_outcome(fake_upstream, tmp_path, monkeypatch, caplog):

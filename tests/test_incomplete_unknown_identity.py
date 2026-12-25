@@ -7,7 +7,7 @@ from aiohttp import web
 import pytest
 
 from codex_deepseek.gateway import Gateway, Store
-from codex_deepseek.protocol import MODEL, encode_sse
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL, encode_sse
 from test_gateway import fake_upstream
 
 
@@ -22,7 +22,7 @@ def incomplete(model="unknown", reason="max_output_tokens"):
 
 
 async def exchange(fake_upstream, tmp_path, terminal, *, stream, prefix=False,
-                   initial_model=MODEL, event_type=None):
+                   initial_model=UPSTREAM_MODEL, event_type=None):
     calls = []
     effect = tmp_path / "effect.txt"
     prior = {"type": "function_call", "id": "fc-committed", "call_id": "call-committed",
@@ -121,7 +121,7 @@ async def test_unknown_error_incomplete_keeps_original_diagnostics_without_tool_
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
-@pytest.mark.parametrize("model", [MODEL, None], ids=["matching", "missing"])
+@pytest.mark.parametrize("model", [UPSTREAM_MODEL, None], ids=["matching", "missing"])
 @pytest.mark.parametrize("reason", ["max_output_tokens", "interrupted"])
 async def test_existing_matching_or_missing_model_behavior_is_unchanged(
         fake_upstream, tmp_path, stream, model, reason):
@@ -160,7 +160,7 @@ async def test_unknown_completed_identity_still_fails(fake_upstream, tmp_path, s
 
 
 async def test_unknown_created_identity_still_fails(fake_upstream, tmp_path):
-    observed = await exchange(fake_upstream, tmp_path, incomplete(MODEL), stream=True,
+    observed = await exchange(fake_upstream, tmp_path, incomplete(UPSTREAM_MODEL), stream=True,
                               initial_model="unknown")
     assert_rejected(observed, stream=True)
     assert not any(e["type"] == "response.created" for e in observed["events"])

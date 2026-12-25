@@ -8,7 +8,7 @@ import aiohttp
 from aiohttp import web
 import codex_deepseek.gateway as gateway_module
 from codex_deepseek.gateway import Gateway
-from codex_deepseek.protocol import Registry, MODEL, Events, ProtocolError, prepare
+from codex_deepseek.protocol import Registry, MODEL, UPSTREAM_MODEL, Events, ProtocolError, prepare
 from codex_deepseek.state import Store
 from codex_deepseek.cli import native_arguments
 
@@ -111,7 +111,7 @@ def test_peer_with_hosted_search_selects_compatible_route_without_disabling_thin
         'agent_name':'/root','history_initialization':'new'})}
     body,_=prepare(request(input=[item],tools=[{'type':'web_search','external_web_access':True}],
                            client_metadata=native_metadata))
-    assert body['model']==MODEL and body['provider']=={'only':['morph/fp8'],'allow_fallbacks':False,'require_parameters':True}
+    assert body['model']==UPSTREAM_MODEL and body['provider']=={'only':['morph/fp8'],'allow_fallbacks':False,'require_parameters':True}
     assert body['reasoning']=={'effort':'high'}
     body,_=prepare(request(input=[item],client_metadata=native_metadata))
     assert body['provider']['only']==['deepseek']

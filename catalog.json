@@ -2,8 +2,8 @@
   "models": [
     {
       "slug": "deepseek/deepseek-v4.1-flash-1017",
-      "display_name": "DeepSeek: DeepSeek V4.1 Flash 1017",
-      "description": "DeepSeek V4.1 Flash 1017 is the October 17, 2026 snapshot of DeepSeek V4.1 Flash, served by DeepSeek under the `deepseek-flash` API model name. V4.1 Flash is a sparse mixture-of-experts model...",
+      "display_name": "DeepSeek: DeepSeek V4.1 Flash 1214",
+      "description": "DeepSeek V4.1 Flash 1214, the December 14, 2026 snapshot. The catalog slug keeps the 1017 name for native and saved-session compatibility; requests use deepseek/deepseek-v4.1-flash-1214.",
       "default_reasoning_level": "high",
       "supported_reasoning_levels": [
         {

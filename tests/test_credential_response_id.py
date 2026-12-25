@@ -5,13 +5,13 @@ import aiohttp
 from aiohttp import web
 import pytest
 from codex_deepseek.gateway import Gateway,Store
-from codex_deepseek.protocol import MODEL,encode_sse
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL,encode_sse
 from test_gateway import fake_upstream
 KEY="SYNTHETIC-RESPONSE-ID-CREDENTIAL"
 HEADERS={"Authorization":"Bearer LOCAL"}
 MODES=["created","completed","failed","error","nonstream_completed","nonstream_failed"]
 def response(identifier,status):
-    return {"id":identifier,"model":MODEL,"status":status,"output":[],
+    return {"id":identifier,"model":UPSTREAM_MODEL,"status":status,"output":[],
             "error":{"code":"server_error","message":"original failure"} if status=="failed" else None}
 @pytest.mark.parametrize("mode",MODES)
 @pytest.mark.parametrize("unsafe",[True,False])

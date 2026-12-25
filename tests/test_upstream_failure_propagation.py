@@ -10,7 +10,7 @@ from aiohttp import web
 import pytest
 
 from codex_deepseek.gateway import Gateway, Store
-from codex_deepseek.protocol import MODEL, encode_sse
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL, encode_sse
 from codex_deepseek.image_transport import ImageTransport, TransportPolicy
 from test_gateway import fake_upstream
 from test_image_transport import FakeFiles, part
@@ -28,7 +28,7 @@ def failure(**changes):
 
 async def exercise(fake_upstream, tmp_path, *, mode="failed_first", with_images=False, value=None):
     value = value or failure()
-    created = {"type": "response.created", "response": {"id": RESPONSE_ID, "model": MODEL}}
+    created = {"type": "response.created", "response": {"id": RESPONSE_ID, "model": UPSTREAM_MODEL}}
     terminal = {"type": "response.failed", "response": value}
     if mode == "error":
         terminal = {"type": "error", "code": ERROR["code"], "message": ERROR["message"], "param": None}

@@ -20,7 +20,7 @@ import aiohttp
 from aiohttp import web
 from aiohttp.web_log import AccessLogger
 
-from .protocol import Events, MODEL, PROVIDER, SERIAL_PROVIDER, STRUCTURED_PROVIDER, PEER_HOSTED_PROVIDER, ProtocolError, encode_sse, prepare, validate_response, provider_failure_diagnostic, redact_provider_failure, redact_provider_trace
+from .protocol import Events, MODEL, UPSTREAM_MODEL, PROVIDER, SERIAL_PROVIDER, STRUCTURED_PROVIDER, PEER_HOSTED_PROVIDER, ProtocolError, encode_sse, prepare, validate_response, provider_failure_diagnostic, redact_provider_failure, redact_provider_trace
 
 from .state import Store
 from .request_metadata import native_request_metadata
@@ -47,8 +47,8 @@ BUFFERED_PROGRESS = encode_sse({"type": "response.in_progress"})
 # Exact aliases and endpoint tag/display names verified by the fixed model's
 # OpenRouter catalog. Omitted/null observations remain unknown, not route proof.
 _OBSERVED_MODELS = frozenset({
-    MODEL, MODEL.split("/", 1)[1],
-    "deepseek/deepseek-v4.1-flash-20261017", "deepseek-v4.1-flash-20261017",
+    UPSTREAM_MODEL, UPSTREAM_MODEL.split("/", 1)[1],
+    "deepseek/deepseek-v4.1-flash-20261214", "deepseek-v4.1-flash-20261214",
 })
 _OBSERVED_PROVIDERS = {
     PROVIDER: frozenset({PROVIDER, "DeepSeek"}),
@@ -597,9 +597,11 @@ class Gateway:
 
     def _admit_opaque_history(self, body, headers, context, key, payload, registry,
                               manual_projection, primary_ordinary, native_request):
+        retired = []
         origin, restored, omitted = verified_history(payload['input'], self.store.db, key,
                                                     omit_official=manual_projection,
-                                                    identity=self.replay_identity)
+                                                    identity=self.replay_identity,
+                                                    retired=retired)
         if not self.platform_model and origin == STRUCTURED_PROVIDER and payload['provider']['only'] == [PROVIDER]:
             pin = thread_routes.get(self.store.db, context)
             if pin == {'provider': PROVIDER, 'origin': 'manual'}:
@@ -614,6 +616,8 @@ class Gateway:
         payload['input'] = restored
         if omitted:
             native_request['dropped_official_reasoning_items'] = omitted
+        if retired:
+            native_request['dropped_retired_reasoning_items'] = len(retired)
         return payload, registry, primary_ordinary
 
     async def _confirm_outage(self, provider, policy='default'):
@@ -621,7 +625,7 @@ class Gateway:
         key = self.credential_source() if callable(self.credential_source) else self.credential_source
         if not isinstance(key, str) or not key:
             return False
-        url = 'https://openrouter.ai/api/v1/models/' + MODEL + '/endpoints'
+        url = 'https://openrouter.ai/api/v1/models/' + UPSTREAM_MODEL + '/endpoints'
         async with asyncio.timeout(8):
             async with self.client.request('GET', url, api_key=key, policy=policy) as response:
                 if response.status != 200:

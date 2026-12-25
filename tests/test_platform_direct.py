@@ -13,7 +13,7 @@ from codex_deepseek.cli import native_environment
 from codex_deepseek.gateway import Gateway
 from codex_deepseek.opaque_replay import remember_completed, restore
 from codex_deepseek.policy import bindings, check_cli
-from codex_deepseek.protocol import MODEL, ProtocolError, prepare
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL, ProtocolError, prepare
 from codex_deepseek.state import Store
 
 CATALOG = Path(__file__).resolve().parents[1] / "catalog.json"
@@ -80,7 +80,7 @@ def test_platform_wire_and_local_metadata(model):
     assert "private" not in json.dumps(payload) and payload["model"] == model
     assert search({"id":"1","model":model,"commands":{}}, model)["model"] == model
     with pytest.raises(ValueError):
-        search({"id":"1","model":MODEL,"commands":{}}, model)
+        search({"id":"1","model":UPSTREAM_MODEL,"commands":{}}, model)
     for bad in ({"model":MODEL}, {"provider":{"only":["other"]}}, {"parallel_tool_calls":False},
                 {"tools":[{"type":"web_search"}]}, {"service_tier":"priority"}):
         with pytest.raises(ProtocolError):

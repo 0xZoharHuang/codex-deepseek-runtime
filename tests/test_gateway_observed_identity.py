@@ -6,7 +6,7 @@ from aiohttp import web
 import pytest
 
 from codex_deepseek.gateway import Gateway, Store, sse_events
-from codex_deepseek.protocol import MODEL, encode_sse
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL, encode_sse
 from test_gateway import fake_upstream
 
 HEADERS = {"Authorization": "Bearer LOCAL"}
@@ -61,7 +61,7 @@ async def exercise(fake_upstream, tmp_path, observations, mode, body=None):
 @pytest.mark.parametrize("mode", ["nonstream", "late"])
 async def test_matching_exact_provider_aliases(fake_upstream, tmp_path, route, display, body, slug, mode):
     status, text, calls, receipt, _ = await exercise(fake_upstream, tmp_path,
-        {"model": MODEL, "provider": route if slug else display}, mode, body)
+        {"model": UPSTREAM_MODEL, "provider": route if slug else display}, mode, body)
     assert status == 200 and receipt[:3] == ("completed", route, 200)
     assert [x["provider"]["only"] for x in calls] == [[route]]
     if mode == "nonstream":
@@ -71,7 +71,7 @@ async def test_matching_exact_provider_aliases(fake_upstream, tmp_path, route, d
         result = events_from(text)[-1]["response"]
     assert result["provider"] == (route if slug else display)
 
-@pytest.mark.parametrize("model", ["deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-20261017", "deepseek-v4.1-flash-20261017"])
+@pytest.mark.parametrize("model", ["deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-20261214", "deepseek-v4.1-flash-20261214"])
 async def test_exact_model_aliases_are_not_silently_rewritten(fake_upstream, tmp_path, model):
     status, text, calls, receipt, _ = await exercise(fake_upstream, tmp_path, {"model": model}, "nonstream")
     assert status == 200 and json.loads(text)["model"] == model
@@ -81,7 +81,7 @@ async def test_exact_model_aliases_are_not_silently_rewritten(fake_upstream, tmp
 @pytest.mark.parametrize("mode", ["nonstream", "early", "late"])
 async def test_wrong_route_provider_is_not_completed(fake_upstream, tmp_path, route, display, body, mode):
     wrong = "Morph" if route == "deepseek" else "DeepSeek"
-    status, text, calls, receipt, no_attested = await exercise(fake_upstream, tmp_path, {"model": MODEL, "provider": wrong}, mode, body)
+    status, text, calls, receipt, no_attested = await exercise(fake_upstream, tmp_path, {"model": UPSTREAM_MODEL, "provider": wrong}, mode, body)
     assert [x["provider"]["only"] for x in calls] == [[route]]
     assert receipt[0:3] == ("adapter_error", route, 200) and "provider" in receipt[3]
     assert no_attested
@@ -117,7 +117,7 @@ async def test_missing_identity_remains_unknown(fake_upstream, tmp_path, observa
     assert result.get("model") is None and result.get("provider") is None
     assert all(result[k] == v for k, v in observations.items())
 
-@pytest.mark.parametrize("field,start,end", [("model", MODEL, "deepseek-v4.1-flash-1017"), ("provider", "DeepSeek", "deepseek")])
+@pytest.mark.parametrize("field,start,end", [("model", UPSTREAM_MODEL, "deepseek-v4.1-flash-1214"), ("provider", "DeepSeek", "deepseek")])
 async def test_equivalent_exact_aliases_may_change_spelling_within_one_stream(fake_upstream, tmp_path, field, start, end):
     calls = []
     async def provider(request):
@@ -144,7 +144,7 @@ async def test_late_mismatch_never_publishes_or_dispatches_the_uncommitted_tool(
         calls.append(await request.json())
         reply = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await reply.prepare(request)
-        await reply.write(encode_sse({"type": "response.created", "response": {"id": "gen-loopback", "model": MODEL}}))
+        await reply.write(encode_sse({"type": "response.created", "response": {"id": "gen-loopback", "model": UPSTREAM_MODEL}}))
         await reply.write(encode_sse({"type": "response.output_item.done", "output_index": 0, "item": tool}))
         await reply.write(encode_sse({"type": "response.completed", "response": terminal(output=[tool], provider="Morph")}))
         await reply.write_eof()

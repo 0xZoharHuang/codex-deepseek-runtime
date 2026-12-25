@@ -12,7 +12,7 @@ import zstandard
 from . import official
 from .credentials import credential, search_credential
 from .image_transport import ImageTransportError, _linked_path, _open_private_file, _private_file_stat, _strict_json
-from .opaque_replay import IDENTITY_ENV, IDENTITY_PREFIX, ReplayIdentity, ensure_replay_identity, migrate_legacy_item
+from .opaque_replay import IDENTITY_ENV, IDENTITY_PREFIX, ReplayIdentity, ensure_replay_identity, migrate_legacy_item, retire_unproven_item
 from .platforms import file_lock, sqlite_filename
 from .processes import matches
 from .protocol import ProtocolError
@@ -22,7 +22,7 @@ from .service import native_active, read_descriptor
 
 CHUNK_BYTES = 16 * 1024
 MAX_LINE_BYTES = 128 * 1024 * 1024
-USAGE = 'Usage: runtime replay migrate [--prompt-previous-key]'
+USAGE = 'Usage: runtime replay migrate [--prompt-previous-key] | runtime replay retire-unproven'
 
 
 def _chunks(stream, compressed):
@@ -95,7 +95,7 @@ def _read_item(line):
     return None
 
 
-def _scan_rollout(db, path, legacy_key, identity, report):
+def _scan_rollout(db, path, key, identity, report, promote=migrate_legacy_item):
     try:
         with _open_private_file(path, os.O_RDONLY, 'rb') as stream:
             for line in _lines(stream, path.suffix == '.zst'):
@@ -107,7 +107,7 @@ def _scan_rollout(db, path, legacy_key, identity, report):
                 if item is not None:
                     report['opaque_items_seen'] += 1
                     try:
-                        matched = migrate_legacy_item(db, item, legacy_key, identity)
+                        matched = promote(db, item, key, identity)
                     except ProtocolError:
                         report['invalid_records'] += 1
                     else:
@@ -120,7 +120,7 @@ def _scan_rollout(db, path, legacy_key, identity, report):
         report['unreadable_paths'] += 1
 
 
-def migrate(home, legacy_key):
+def migrate(home, legacy_key, *, operation=None):
     """Promote exact legacy items in one transaction, without rewriting history."""
     if not isinstance(legacy_key, str) or not legacy_key or any(char.isspace() for char in legacy_key):
         raise ValueError('No usable previous provider credential')
@@ -145,7 +145,7 @@ def migrate(home, legacy_key):
         with _open_private_file(lease, os.O_RDWR | os.O_CREAT | os.O_APPEND, 'a+b') as stream:
             try:
                 with file_lock(stream, blocking=False):
-                    return _migrate_locked(home, database, legacy_key, report)
+                    return (operation or _migrate_locked)(home, database, legacy_key, report)
             except BlockingIOError:
                 raise RuntimeError('Drain and stop this CDS profile before migrating replay evidence') from None
 
@@ -181,7 +181,39 @@ def _migrate_locked(home, database, legacy_key, report):
         return {'status': 'partial' if partial else 'scanned', **report}
 
 
+def _retire_locked(home, database, key, report):
+    """Mark saved items the current credential cannot prove; history files stay unchanged."""
+    uri = sqlite_filename(database, read_only=True).removesuffix('?mode=ro') + '?mode=rw'
+    counts = {'retired_item_occurrences': 0, 'provable_item_occurrences': 0}
+
+    def retire(db, item, credential_key, identity):
+        retired = retire_unproven_item(db, item, credential_key, identity)
+        counts['retired_item_occurrences' if retired else 'provable_item_occurrences'] += 1
+        return not retired
+
+    with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute("SELECT value FROM adapter_metadata WHERE key='database_id'").fetchone()
+        if row is None:
+            raise RuntimeError('Existing replay ledger has no profile database identity')
+        identity = ReplayIdentity.from_environment(database, row[0])
+        ensure_replay_identity(db, identity)
+        for path in _rollouts(home, report):
+            _scan_rollout(db, path, key, identity, report, retire)
+        partial = report['unreadable_paths'] or report['invalid_records']
+        return {'status': 'partial' if partial else 'scanned', **counts,
+                **{name: report[name] for name in ('rollouts_read', 'unreadable_paths', 'invalid_records', 'opaque_items_seen')}}
+
+
 def command(home, arguments):
+    if arguments == ['retire-unproven']:
+        key = search_credential() if official.selected_model() else credential()
+        try:
+            report = migrate(home, key, operation=_retire_locked)
+        except ImageTransportError:
+            raise ValueError('Unsafe or redirected private replay ledger path') from None
+        print(json.dumps(report, sort_keys=True))
+        return 0 if report['status'] == 'scanned' else 1
     if arguments not in (['migrate'], ['migrate', '--prompt-previous-key']):
         raise ValueError(USAGE)
     if not os.environ.get(IDENTITY_ENV):

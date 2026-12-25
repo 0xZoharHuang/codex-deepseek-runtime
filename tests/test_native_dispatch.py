@@ -11,7 +11,7 @@ import pytest
 import codex_deepseek.gateway as gateway_module
 from codex_deepseek.gateway import Gateway
 import codex_deepseek.native_http as native_module
-from codex_deepseek.protocol import MODEL
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL
 from codex_deepseek.state import Store
 
 spec=importlib.util.spec_from_file_location('native_dispatch_peer',Path(__file__).resolve().parents[1]/'verify_live.py')
@@ -28,7 +28,7 @@ async def test_native_custom_dispatch_respects_validation_and_missing_event_reco
     async def upstream(request):
         nonlocal calls
         calls+=1;body=await request.json()
-        assert body['model']==MODEL
+        assert body['model']==UPSTREAM_MODEL
         if calls==1:
             raw=json.dumps({'input':patch if mode!='invalid_arguments_done' else 'THIS IS NOT A PATCH'})
             item={'id':'call-item','type':'function_call','name':'apply_patch','call_id':'fixture-call','arguments':raw,'status':'completed'}

@@ -67,7 +67,7 @@ def doctor_probe(monkeypatch,tmp_path):
     db.execute('CREATE TABLE receipts(response_id,network_policy,provider,status,context_key,started)')
     db.execute('INSERT INTO receipts VALUES(?,?,?,?,?,?)',('fixture-response','default','deepseek','completed','fixture-thread',1))
     state=SimpleNamespace(returncode=0,thread='fixture-thread',answer='CONNECTED',db=db,calls=calls,transports=transports,
-                          binary=binary,metadata_calls=0,metadata={'id':'fixture-response','provider_name':'DeepSeek','model':'deepseek/deepseek-v4.1-flash-20261017'})
+                          binary=binary,metadata_calls=0,metadata={'id':'fixture-response','provider_name':'DeepSeek','model':'deepseek/deepseek-v4.1-flash-20261214'})
     class Process:
         @property
         def returncode(self):return state.returncode
@@ -129,7 +129,7 @@ async def test_doctor_rejects_wrong_or_missing_generation_identity_model_and_pro
     assert doctor_probe.metadata_calls==1 and doctor_probe.transports[0].closed
 
 
-@pytest.mark.parametrize('model',['deepseek/deepseek-v4.1-flash-1017','deepseek/deepseek-v4.1-flash-20261017'])
+@pytest.mark.parametrize('model',['deepseek/deepseek-v4.1-flash-1214','deepseek/deepseek-v4.1-flash-20261214'])
 async def test_doctor_accepts_only_explicit_model_aliases_without_confusing_echo_with_connectivity(doctor_probe,model):
     doctor_probe.metadata['model']=model;doctor_probe.answer='Connected successfully.'
     assert await doctor_probe.run()==0

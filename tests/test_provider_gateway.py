@@ -9,7 +9,7 @@ import aiohttp
 from aiohttp import web
 from codex_deepseek import gateway as module, cli, provider_config
 from codex_deepseek.gateway import Gateway,Store
-from codex_deepseek.protocol import MODEL,prepare
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL,prepare
 
 
 @pytest.mark.parametrize('status',[429,502])
@@ -31,7 +31,7 @@ async def test_explicit_morph_error_never_retries_or_changes_provider(tmp_path,m
 @pytest.mark.parametrize('stream',[False,True])
 @pytest.mark.parametrize('valid',[False,True])
 async def test_morph_auto_schema_uses_existing_full_final_validator(tmp_path,monkeypatch,stream,valid):
-    calls=[];final={'nonce':'real'} if valid else {'nonce':42};response={'id':'r1','object':'response','status':'completed','model':MODEL,'provider':'Morph','output':[{'type':'message','id':'m1','role':'assistant','content':[{'type':'output_text','text':json.dumps(final)}]}]}
+    calls=[];final={'nonce':'real'} if valid else {'nonce':42};response={'id':'r1','object':'response','status':'completed','model':UPSTREAM_MODEL,'provider':'Morph','output':[{'type':'message','id':'m1','role':'assistant','content':[{'type':'output_text','text':json.dumps(final)}]}]}
     async def handle(request):
         calls.append(await request.json())
         if not stream:return web.json_response(response)
@@ -54,7 +54,7 @@ async def test_morph_auto_schema_uses_existing_full_final_validator(tmp_path,mon
 @pytest.mark.parametrize('ordinary,actual',[('deepseek','DeepSeek'),('morph/fp8','Morph')])
 @pytest.mark.parametrize('bad',[None,'id','model','provider','selected'])
 def test_doctor_billed_generation_identity_stays_strict(ordinary,actual,bad):
-    generation={'id':'response1','model':MODEL,'provider_name':actual};selected=ordinary
+    generation={'id':'response1','model':UPSTREAM_MODEL,'provider_name':actual};selected=ordinary
     if bad=='id':generation['id']='other-response'
     elif bad=='model':generation['model']='different-model'
     elif bad=='provider':generation['provider_name']='PrimeIntellect'
@@ -73,7 +73,7 @@ async def test_doctor_child_uses_same_home_and_reports_actual_admitted_policy(tm
     class Transport:
         def __init__(self,*a,**k):pass
         async def close(self):pass
-    async def generation(*a,**k):return ({'id':'response1','model':MODEL,'provider_name':actual},{'source':'fake-billed-record-only'})
+    async def generation(*a,**k):return ({'id':'response1','model':UPSTREAM_MODEL,'provider_name':actual},{'source':'fake-billed-record-only'})
     class DB:
         def execute(self,*a):return SimpleNamespace(fetchone=lambda:('response1','default-fallback',ordinary,'completed'))
     doc={'schema':1,'ordinary_default_provider':ordinary};gateway=SimpleNamespace(metadata={'ordinary_default_provider':ordinary,'peer_hosted_provider':peer,'provider_config_sha256':provider_config.digest(doc)})
@@ -84,7 +84,7 @@ async def test_doctor_child_uses_same_home_and_reports_actual_admitted_policy(tm
     assert captured['env']['CODEX_DEEPSEEK_HOME']==str(home)
 
 
-@pytest.mark.parametrize('observed',[{'model':MODEL,'provider':'DeepSeek'},{'model':'different','provider':'Morph'},{'model':MODEL,'provider':'PrimeIntellect'}])
+@pytest.mark.parametrize('observed',[{'model':UPSTREAM_MODEL,'provider':'DeepSeek'},{'model':'different','provider':'Morph'},{'model':UPSTREAM_MODEL,'provider':'PrimeIntellect'}])
 def test_Morph_observed_identity_cannot_be_substituted(observed):
     with pytest.raises(ValueError):module.validate_observed_identity(observed,'morph/fp8')
 
@@ -107,7 +107,7 @@ async def test_cancelled_explicit_route_closes_upstream_without_switch(tmp_path,
 @pytest.mark.parametrize('field',['model','provider_name'])
 @pytest.mark.parametrize('bad',['missing',None,'','   ',42,False,{},[]])
 def test_doctor_requires_actual_billed_identity_fields(ordinary,actual,field,bad):
-    generation={'id':'response1','model':MODEL,'provider_name':actual}
+    generation={'id':'response1','model':UPSTREAM_MODEL,'provider_name':actual}
     if bad=='missing':generation.pop(field)
     else:generation[field]=bad
     assert cli._verified_generation(generation,'response1',ordinary,ordinary) is False
@@ -115,7 +115,7 @@ def test_doctor_requires_actual_billed_identity_fields(ordinary,actual,field,bad
 
 @pytest.mark.parametrize('recorded',[None,'','   ',42,False,{},[]])
 def test_doctor_requires_nonempty_recorded_response_id(recorded):
-    generation={'id':recorded,'model':MODEL,'provider_name':'DeepSeek'}
+    generation={'id':recorded,'model':UPSTREAM_MODEL,'provider_name':'DeepSeek'}
     assert cli._verified_generation(generation,recorded,'deepseek','deepseek') is False
 
 

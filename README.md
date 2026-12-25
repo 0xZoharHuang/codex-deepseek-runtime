@@ -10,7 +10,7 @@ CDS 让原生 Codex CLI 使用 DeepSeek。默认走 OpenRouter 的固定快照�
 | 官方直连，处理截图、图表、工具返回的图片 | `codex-deepseek --platform deepseek-flash` | 支持 | DeepSeek Platform |
 | 官方直连，纯文本任务 | `codex-deepseek --platform deepseek-v4-pro` | 仅文本 | DeepSeek Platform |
 
-把 `--platform` 放在所有原生参数之前。直连时请求发送至 `https://api.deepseek.com/responses`，联网搜索使用官方 Alpha Search。直连每个模型有独立的会话、网关和模型目录。官方模型名称会随服务端升级，OpenRouter 入口固定为 `deepseek/deepseek-v4.1-flash-1017`。
+把 `--platform` 放在所有原生参数之前。直连时请求发送至 `https://api.deepseek.com/responses`，联网搜索使用官方 Alpha Search。直连每个模型有独立的会话、网关和模型目录。官方模型名称会随服务端升级，OpenRouter 入口固定请求 `deepseek/deepseek-v4.1-flash-1214`。为兼容原生程序和已有会话，本地目录标识沿用 `deepseek/deepseek-v4.1-flash-1017`。
 
 macOS 和 Linux 从进程环境读取 `DEEPSEEK_API_KEY`。Windows 读取当前用户的 Generic 凭据 `ai.codex.deepseek.platform`。在准备好相应凭据后执行以下命令（Windows 使用 `codex-deepseek.exe`）。
 
@@ -28,11 +28,13 @@ codex-deepseek --platform deepseek-v4-pro app-server
 
 | 平台 | 源码 tag（对应平台 Release 开放后使用） | 原生构建 |
 | --- | --- | --- |
-| Windows x86_64 | `v0.8.0` | P43 |
-| Linux x86_64 GNU | `v0.8.0` | P43，Ubuntu 24.04 / WSL |
-| macOS Apple Silicon | `v0.8.0` | P43 |
+| Windows x86_64 | `v0.8.1` | P43 |
+| Linux x86_64 GNU | `v0.8.1` | P43，Ubuntu 24.04 / WSL |
+| macOS Apple Silicon | `v0.8.1` | P43 |
 
 ## 历史版本
+
+v0.8.1 把 OpenRouter 上游快照从 1017 更新到 1214，三平台继续使用 v0.8.0 已发布的原生归档。[v0.8.1 说明](reports/releases/0.8.1/README.md)
 
 Windows 的官方 Alpha Search 凭据从当前员工的 Windows Generic 凭据 `ai.codex.deepseek.platform` 读取。OpenRouter 仍使用独立目标 `ai.codex.deepseek.openrouter`。Linux 和 macOS 继续使用 `DEEPSEEK_API_KEY`。[v0.7.22 部署与回读](reports/releases/0.7.22/README.md)
 
@@ -129,7 +131,7 @@ Linux 的既有实际宿主包括 Ubuntu 24.04 GNU / WSL、普通 Linux UID。�
 在终端执行：
 
 ```sh
-git clone --branch v0.8.0 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.8.1 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 cd codex-deepseek
 python3 --version
 python3 install.py
@@ -147,7 +149,7 @@ codex-deepseek
 使用同样的源码和安装器。先确保 Python 能创建 venv，并已安装 OpenSSL 3 与 libcap 的运行库。桌面登录会话如需系统存储 key，还需要提供 `secret-tool` 的 `libsecret-tools` 和已解锁的 Secret Service。
 
 ```sh
-git clone --branch v0.8.0 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.8.1 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 cd codex-deepseek
 python3 --version
 python3 install.py
@@ -165,7 +167,7 @@ codex-deepseek
 以下 `python` 应指向自行安装的**原生 Windows Python**；它和 WSL 中的 Linux 安装是两套环境。优先在正常交互式 Windows 登录中设置凭据。
 
 ```powershell
-git clone --branch v0.8.0 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.8.1 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 Set-Location codex-deepseek
 python --version
 python install.py

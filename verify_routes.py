@@ -13,7 +13,7 @@ from codex_deepseek.state import Store
 from codex_deepseek.native_http import NativeTransport
 
 ROUTE_CASES=(('primeintellect','PrimeIntellect'),('primeintellect','PrimeIntellect'),('morph/fp8','Morph'),('deepseek','DeepSeek'))
-GENERATION_MODEL='deepseek/deepseek-v4.1-flash-20261017'
+GENERATION_MODEL='deepseek/deepseek-v4.1-flash-20261214'
 
 
 def generation_proof_row(response_id,expected_provider,generation,metadata_attempts):

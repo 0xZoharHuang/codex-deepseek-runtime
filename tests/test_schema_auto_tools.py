@@ -10,7 +10,7 @@ from aiohttp import web
 import pytest
 
 from codex_deepseek.gateway import Gateway, Store
-from codex_deepseek.protocol import MODEL, ProtocolError, prepare
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL, ProtocolError, prepare
 from test_gateway import fake_upstream
 
 
@@ -48,7 +48,7 @@ def test_complete_original_schema_and_native_semantics_are_preserved(schema, mod
     outgoing, registry = prepare(body)
     assert body == frozen
     assert outgoing["tools"] == expected["tools"] and outgoing["input"] == expected["input"]
-    assert outgoing["tool_choice"] == "auto" and outgoing["model"] == MODEL
+    assert outgoing["tool_choice"] == "auto" and outgoing["model"] == UPSTREAM_MODEL
     assert outgoing["text"]["format"] == {"type": mode}
     assert json.loads(outgoing["instructions"].split("JSON Schema:\n", 1)[1]) == schema
     assert outgoing["instructions"].startswith("Original native policy.\n\n")

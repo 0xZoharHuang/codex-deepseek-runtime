@@ -43,7 +43,7 @@
         ]
       },
       "payload": {
-        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "model": "deepseek/deepseek-v4.1-flash-1214",
         "input": [
           {
             "role": "user",
@@ -122,7 +122,7 @@
         }
       },
       "payload": {
-        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "model": "deepseek/deepseek-v4.1-flash-1214",
         "input": [
           {
             "role": "user",
@@ -257,7 +257,7 @@
         }
       },
       "payload": {
-        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "model": "deepseek/deepseek-v4.1-flash-1214",
         "input": [
           {
             "role": "user",
@@ -403,7 +403,7 @@
         }
       },
       "payload": {
-        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "model": "deepseek/deepseek-v4.1-flash-1214",
         "input": [
           {
             "role": "user",
@@ -546,7 +546,7 @@
         }
       },
       "payload": {
-        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "model": "deepseek/deepseek-v4.1-flash-1214",
         "input": [
           {
             "role": "user",
@@ -670,7 +670,7 @@
         }
       },
       "payload": {
-        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "model": "deepseek/deepseek-v4.1-flash-1214",
         "input": [
           {
             "role": "user",
@@ -777,7 +777,7 @@
         "parallel_tool_calls": false
       },
       "payload": {
-        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "model": "deepseek/deepseek-v4.1-flash-1214",
         "input": [
           {
             "role": "user",
@@ -902,7 +902,7 @@
         }
       },
       "payload": {
-        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "model": "deepseek/deepseek-v4.1-flash-1214",
         "input": [
           {
             "type": "message",
@@ -1354,7 +1354,7 @@
         }
       },
       "payload": {
-        "model": "deepseek/deepseek-v4.1-flash-1017",
+        "model": "deepseek/deepseek-v4.1-flash-1214",
         "input": [
           {
             "type": "function_call",

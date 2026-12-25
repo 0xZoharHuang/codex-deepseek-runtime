@@ -9,7 +9,7 @@ import aiohttp
 from aiohttp import web
 import psutil
 import pytest
-from codex_deepseek.protocol import MODEL
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL
 from codex_deepseek.processes import identity, matches, terminate
 from codex_deepseek.state import Store
 from ci.qualify_native import _observe_process_family
@@ -22,9 +22,9 @@ def events(text='FIXTURE_OK',tokens=1,*,output=None,response_id=None):
     response=response_id or 'resp_'+uuid.uuid4().hex
     item={'id':'msg_'+uuid.uuid4().hex,'type':'message','role':'assistant','status':'completed','phase':'final_answer','content':[{'type':'output_text','text':text,'annotations':[]}]}
     output=[item] if output is None else output
-    values=[{'type':'response.created','response':{'id':response,'model':MODEL,'status':'in_progress','output':[]}}]
+    values=[{'type':'response.created','response':{'id':response,'model':UPSTREAM_MODEL,'status':'in_progress','output':[]}}]
     values += [{'type':'response.output_item.done','output_index':index,'item':entry} for index,entry in enumerate(output)]
-    values += [{'type':'response.completed','response':{'id':response,'model':MODEL,'status':'completed','output':output,'usage':{'input_tokens':tokens,'output_tokens':1,'total_tokens':tokens+1,'input_tokens_details':None,'output_tokens_details':None}}}]
+    values += [{'type':'response.completed','response':{'id':response,'model':UPSTREAM_MODEL,'status':'completed','output':output,'usage':{'input_tokens':tokens,'output_tokens':1,'total_tokens':tokens+1,'input_tokens_details':None,'output_tokens_details':None}}}]
     return ''.join('data: '+json.dumps(value)+'\n\n' for value in values)
 
 

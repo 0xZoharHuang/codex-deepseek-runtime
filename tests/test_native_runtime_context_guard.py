@@ -2,7 +2,7 @@
 import copy
 import json
 import pytest
-from codex_deepseek.protocol import MODEL, ProtocolError, Registry, prepare
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL, ProtocolError, Registry, prepare
 
 THREAD = "00000000-0000-0000-0000-000000000001"
 TURN = "00000000-0000-0000-0000-000000000002"
@@ -251,7 +251,7 @@ async def test_real_gateway_keeps_provenance_in_private_sidecar_and_preserves_na
         assert KEY not in request.headers
         actual=await request.json();calls.append(actual)
         assert actual==expected
-        return web.json_response({"id":"resp_synthetic_context","object":"response","status":"completed","model":MODEL,
+        return web.json_response({"id":"resp_synthetic_context","object":"response","status":"completed","model":UPSTREAM_MODEL,
             "provider":"DeepSeek","output":[{"id":"msg_synthetic_context","type":"message","role":"assistant",
                 "status":"completed","content":[{"type":"output_text","text":"synthetic complete"}]}]})
     fake_upstream.append(upstream);trace=tmp_path/"trace";store=gateway.Store(tmp_path/"state.sqlite")

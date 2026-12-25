@@ -2,7 +2,7 @@
 import copy
 from types import SimpleNamespace
 import pytest
-from codex_deepseek.protocol import MODEL,Registry,native_history_fingerprint,prepare
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL,Registry,native_history_fingerprint,prepare
 from codex_deepseek.state import Store
 
 
@@ -31,7 +31,7 @@ def test_unattested_history_keeps_contents_and_ids_on_compatible_same_model_rout
     try:
         payload,_=prepare(body,store)
         assert payload['provider']=={'only':['morph/fp8'],'allow_fallbacks':False,'require_parameters':True}
-        assert payload['model']==MODEL and payload['reasoning']=={'effort':'high'}
+        assert payload['model']==UPSTREAM_MODEL and payload['reasoning']=={'effort':'high'}
         assert body==original and payload['input'][0]==original['input'][0]
         assert payload['input'][1]['call_id']=='native-call-1' and payload['input'][1]['id']=='c'
         assert __import__('json').loads(payload['input'][1]['arguments'])=={'input':'const x = 1;'}

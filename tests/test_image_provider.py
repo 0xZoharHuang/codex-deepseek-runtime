@@ -12,7 +12,7 @@ from codex_deepseek.image_provider import NativeFilesSession,ImageProvider,load_
 from codex_deepseek.image_transport import OpenRouterFilesBackend,TransportPolicy,multipart_file,ImageTransportError
 from codex_deepseek.gateway import Gateway
 from codex_deepseek.state import Store
-from codex_deepseek.protocol import MODEL
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL
 from test_image_transport import png,payload
 
 KEY='SYNTHETIC-KEY-ONLY'
@@ -94,13 +94,13 @@ class FakeNative:
         self.model_started.set()
         try:
             if self.wait_model:await asyncio.Future()
-            data=self.model_body or {'id':'gen-synthetic','model':MODEL,'status':'completed','output':[]}
+            data=self.model_body or {'id':'gen-synthetic','model':UPSTREAM_MODEL,'status':'completed','output':[]}
             yield Response(self.model_status,data,{'Retry-After':'9'} if self.model_status==429 else {})
         finally:self.cancelled.set()
     @asynccontextmanager
     async def post(self,url,*,json,headers,policy,**kw):
         self.calls.append({'legacy':True,'json':json,'key':headers['Authorization'][7:],'policy':policy})
-        yield Response(200,{'id':'gen-synthetic','model':MODEL,'status':'completed','output':[]})
+        yield Response(200,{'id':'gen-synthetic','model':UPSTREAM_MODEL,'status':'completed','output':[]})
 
 
 @pytest.mark.asyncio
@@ -226,7 +226,7 @@ async def test_gateway_raw_capability_failure_precedes_image_upload(tmp_path,mon
 
 @pytest.mark.asyncio
 async def test_provider_terminal_before_invalid_structured_output_releases_only_resource_pin(tmp_path,monkeypatch):
-    native=FakeNative();native.model_body={'id':'gen-synthetic','model':MODEL,'status':'completed','output':[{'id':'msg1','type':'message','role':'assistant','content':[{'type':'output_text','text':'INVALID'}]}]}
+    native=FakeNative();native.model_body={'id':'gen-synthetic','model':UPSTREAM_MODEL,'status':'completed','output':[{'id':'msg1','type':'message','role':'assistant','content':[{'type':'output_text','text':'INVALID'}]}]}
     monkeypatch.setattr('codex_deepseek.gateway.NativeTransport',lambda *a,**kw:native);config(tmp_path)
     store=Store(tmp_path/'adapter.sqlite')
     body={'model':MODEL,'input':payload()['input'],'text':{'format':{'type':'json_schema','name':'sample','strict':True,'schema':{'type':'object'}}}}
@@ -290,10 +290,10 @@ async def test_generation_reconciliation_uses_native_get_with_bounded_chunked_me
         @asynccontextmanager
         async def request(self,method,url,*,api_key,policy,**kw):
             calls.append((method,url,api_key,policy))
-            data={'data':{'id':'gen-owned','model':MODEL,'provider_name':'DeepSeek','cancelled':False,'finish_reason':'stop','native_finish_reason':'stop','prompt':'NEVER_PERSIST'}}
+            data={'data':{'id':'gen-owned','model':UPSTREAM_MODEL,'provider_name':'DeepSeek','cancelled':False,'finish_reason':'stop','native_finish_reason':'stop','prompt':'NEVER_PERSIST'}}
             result=Response(200,data);result.content=TinyContent(result.body);yield result
     config(tmp_path);provider=ImageProvider(tmp_path,Native(),lambda:KEY,load_image_config(tmp_path))
-    value=await provider.generation_reader({'id':'owned','response_id':'gen-owned','requested_provider':'deepseek'},lambda:KEY)
+    value=await provider.generation_reader({'id':'owned','response_id':'gen-owned','requested_upstream_model':UPSTREAM_MODEL,'requested_provider':'deepseek'},lambda:KEY)
     assert value['lookup_status']=='found' and value['model_identity']['matches_requested'] is True
     assert calls==[('GET','https://openrouter.ai/api/v1/generation?id=gen-owned',KEY,'system')]
     assert 'NEVER_PERSIST' not in json.dumps(value)

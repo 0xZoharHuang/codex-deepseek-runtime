@@ -9,7 +9,7 @@ import pytest
 
 import codex_deepseek.gateway as module
 from codex_deepseek.gateway import Gateway
-from codex_deepseek.protocol import MODEL
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL
 from codex_deepseek.state import Store
 
 
@@ -29,7 +29,7 @@ async def upstream(monkeypatch):
         payload=await request.json();requests.append(payload)
         identity = {}
         if observed := state.get('observed_provider'):
-            identity = {'model': MODEL, 'provider': observed}
+            identity = {'model': UPSTREAM_MODEL, 'provider': observed}
         if state['mode']=='produce':
             ev=[{'type':'response.created','response':{
                 'id':'resp_first','status':'in_progress','output':[],**identity}}]

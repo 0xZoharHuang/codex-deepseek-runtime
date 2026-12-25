@@ -380,7 +380,7 @@ def test_peer_capture_keeps_frozen_routing_registry_and_noninput_fields():
     assert set(capture['payload']) == {'model', 'input', 'tools', 'store',
                                       'reasoning', 'provider'}
     assert digest({key: capture['payload'][key] for key in
-                   ('model', 'tools', 'store', 'reasoning', 'provider')}) == 'fce0af854dfcd0094920294bed487a9b3337f4aa9060ddf2b0ea31dc6233ac88'
+                   ('model', 'tools', 'store', 'reasoning', 'provider')}) == '2e33121126fff5fde66d9bd4d8a2f057852d16f8389376983971a797f6a66f54'
     expected_metadata = {'x-codex-turn-metadata': json.dumps({
         'request_kind': 'turn', 'thread_id': '00000000-0000-0000-0000-000000000001',
         'turn_id': '00000000-0000-0000-0000-000000000002', 'agent_name': '/root',

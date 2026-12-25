@@ -5,7 +5,7 @@ from contextlib import closing
 import pytest
 from codex_deepseek.request_metadata import native_request_metadata
 from codex_deepseek.gateway import Gateway,Store
-from codex_deepseek.protocol import MODEL,prepare
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL,prepare
 THREAD="11111111-1111-4111-8111-111111111111"
 TURN="22222222-2222-4222-8222-222222222222"
 KEY="x-codex-turn-metadata"
@@ -77,7 +77,7 @@ class Request:
  def __init__(self,body,headers=None):self.body=body;self.headers={"Authorization":"Bearer LOCAL",**(headers or {})}
  async def json(self):return copy.deepcopy(self.body)
 def terminal(rid="gen-native-purpose",**extra):
- return {"id":rid,"status":"completed","model":MODEL,"output":[{"type":"message","id":"msg-"+rid,"role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}],**extra}
+ return {"id":rid,"status":"completed","model":UPSTREAM_MODEL,"output":[{"type":"message","id":"msg-"+rid,"role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}],**extra}
 @pytest.mark.asyncio
 async def test_gateway_records_each_compactor_segment_and_turn_without_file_references(tmp_path):
  store=Store(tmp_path/"state.sqlite");gateway=Gateway("SYNTHETIC","LOCAL",store,{});gateway.client=Transport([terminal("gen-partial1"),terminal("gen-finalcompact"),terminal("gen-ordinary")])
@@ -108,7 +108,7 @@ async def test_unknown_observation_does_not_break_compatible_model_request(tmp_p
 async def test_purpose_metadata_never_promotes_failed_or_unproved_response(tmp_path,failure):
  value=terminal()
  if failure=="wrong-model":value["model"]="unrequested-model"
- elif failure=="failed":value={"id":"gen-native-purpose","status":"failed","model":MODEL,"output":[],"error":{"code":"server_error","message":"failure"}}
+ elif failure=="failed":value={"id":"gen-native-purpose","status":"failed","model":UPSTREAM_MODEL,"output":[],"error":{"code":"server_error","message":"failure"}}
  else:value={"error":{"message":"header candidate has no response identity"}}
  store=Store(tmp_path/"state.sqlite");gateway=Gateway("SYNTHETIC","LOCAL",store,{});gateway.client=Transport([value],header_only=failure=="header-only")
  try:

@@ -11,7 +11,7 @@ from aiohttp import web
 
 from codex_deepseek import cli, gateway as module, provider_config, thread_routes
 from codex_deepseek.gateway import Gateway, ProviderBreaker, Store
-from codex_deepseek.protocol import MODEL
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL
 from codex_deepseek.opaque_replay import remember_completed
 from test_native_payload_retry import TOKEN, binary, configure, invoke
 
@@ -26,7 +26,7 @@ OPAQUE = {'type': 'reasoning', 'id': 'rs_fixture', 'summary': [], 'encrypted_con
 
 
 def completed(provider):
-    return {'id': 'r-' + provider.replace('/', '-'), 'object': 'response', 'status': 'completed', 'model': MODEL,
+    return {'id': 'r-' + provider.replace('/', '-'), 'object': 'response', 'status': 'completed', 'model': UPSTREAM_MODEL,
             'provider': NAMES[provider],
             'output': [{'type': 'message', 'id': 'm1', 'role': 'assistant',
                         'content': [{'type': 'output_text', 'text': 'CONNECTED'}]}]}
@@ -250,7 +250,7 @@ async def test_outage_confirmation_reads_public_endpoint_status(store, status, b
 
     g.client = Client()
     assert await g._confirm_outage('deepseek') is expected
-    assert seen == [('GET', 'https://openrouter.ai/api/v1/models/' + MODEL + '/endpoints')]
+    assert seen == [('GET', 'https://openrouter.ai/api/v1/models/' + UPSTREAM_MODEL + '/endpoints')]
 
 
 # --- routing --------------------------------------------------------------
@@ -530,7 +530,7 @@ def test_thread_command_list_show_move(tmp_path, capsys):
 
 
 def test_doctor_accepts_only_the_configured_fallback():
-    generation = {'id': 'response1', 'model': 'deepseek/deepseek-v4.1-flash-20261017', 'provider_name': 'Morph'}
+    generation = {'id': 'response1', 'model': 'deepseek/deepseek-v4.1-flash-20261214', 'provider_name': 'Morph'}
     assert cli._verified_generation(generation, 'response1', 'morph/fp8', 'deepseek') is False
     assert cli._verified_generation(generation, 'response1', 'morph/fp8', 'deepseek', 'morph/fp8') is True
     official = {**generation, 'provider_name': 'DeepSeek'}

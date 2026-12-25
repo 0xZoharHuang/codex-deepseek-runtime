@@ -1,5 +1,6 @@
 """Lossless replay of completed reasoning items on their original model and provider route."""
 from dataclasses import dataclass, field
+import hashlib
 import hmac
 import json
 import os
@@ -7,7 +8,7 @@ from pathlib import Path
 import re
 
 from . import official
-from .protocol import MODEL, PROVIDER, STRUCTURED_PROVIDER, ProtocolError
+from .protocol import MODEL, UPSTREAM_MODEL, PROVIDER, STRUCTURED_PROVIDER, ProtocolError
 
 MAX_ITEM_BYTES = 1024 * 1024
 PREFIX = 'opaque-reasoning-v1:'
@@ -68,6 +69,23 @@ class ReplayIdentity:
 
     def verifier(self):
         return hmac.digest(self.key, b'opaque-replay-identity-verifier', 'sha256').hex()
+
+
+class UnprovenReasoning(ProtocolError):
+    """The ledger holds no evidence for an item; distinct from failed evidence."""
+
+
+RETIRED_PREFIX = 'opaque-retired-v1:'
+
+
+def _retired_key(item):
+    # Saved history spells absent fields as null; the native request omits them.
+    exact = {name: value for name, value in item.items() if value is not None and name != NATIVE_METADATA}
+    return RETIRED_PREFIX + hashlib.sha256(_encode(exact).encode()).hexdigest()
+
+
+def _is_retired(db, item):
+    return db.execute('SELECT 1 FROM adapter_metadata WHERE key=?', (_retired_key(item),)).fetchone() is not None
 
 
 def ensure_replay_identity(db, identity, *, enroll=False):
@@ -211,7 +229,7 @@ def _verify_proof(item, db, credential, provider, key, evidence, identity):
 def _restore_item(item, db, credential, identity):
     proofs = _find_proofs(item, db, credential, identity)
     if not proofs:
-        raise ProtocolError('Opaque reasoning has no verified same-route replay evidence')
+        raise UnprovenReasoning('Opaque reasoning has no verified same-route replay evidence')
     provider, (_, original) = next(iter(proofs.items()))
     extra = item.keys() - NATIVE_FIELDS - {NATIVE_METADATA}
     if any(field not in original or _encode(original[field]) != _encode(item[field]) for field in extra):
@@ -235,15 +253,35 @@ def migrate_legacy_item(db, item, legacy_key, identity):
     return True
 
 
-def verified_history(inputs, db, credential, *, omit_official=False, identity=None):
-    """Reconstruct the exact items and require one verified issuer for the whole request."""
+def retire_unproven_item(db, item, credential, identity):
+    """Let one exact saved item be left out later; provable items are untouched."""
+    item = dict(item)
+    official.restore_item_ids([item])
+    if _find_proofs(item, db, credential, identity):
+        return False
+    db.execute('INSERT OR IGNORE INTO adapter_metadata VALUES (?,?)', (_retired_key(item), '1'))
+    return True
+
+
+def verified_history(inputs, db, credential, *, omit_official=False, identity=None, retired=None):
+    """Reconstruct the exact items and require one verified issuer for the whole request.
+
+    An unprovable item is refused unless the operator explicitly retired that
+    exact item. Retired items are left out and listed, never forwarded.
+    """
     ensure_replay_identity(db, identity)
     origin = None
     restored = []
     omitted = 0
     for item in inputs:
         if item.get('encrypted_content'):
-            provider, item = _restore_item(item, db, credential, identity)
+            try:
+                provider, item = _restore_item(item, db, credential, identity)
+            except UnprovenReasoning:
+                if retired is None or not _is_retired(db, item):
+                    raise
+                retired.append(item.get('id'))
+                continue
             if omit_official and provider == PROVIDER:
                 omitted += 1
                 continue
@@ -259,7 +297,7 @@ def require_route(payload, provider):
         if payload.get("model") == PLATFORM_ROUTES[provider] and "provider" not in payload:
             return
         raise ProtocolError("Opaque reasoning requires the original DeepSeek Platform model")
-    if payload.get('model') == MODEL and payload['provider']['only'] == [provider]:
+    if payload.get('model') == UPSTREAM_MODEL and payload['provider']['only'] == [provider]:
         return
     if provider == PROVIDER:
         raise ProtocolError('Opaque reasoning requires its original official DeepSeek model route')

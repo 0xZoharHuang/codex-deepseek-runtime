@@ -2,7 +2,7 @@ from contextlib import closing
 import asyncio,copy,hashlib,json,sqlite3
 from pathlib import Path
 import pytest
-from codex_deepseek.protocol import MODEL
+from codex_deepseek.protocol import MODEL, UPSTREAM_MODEL
 from codex_deepseek.image_call_reconciliation import reconcile_image_calls,read_project_receipt,generation_terminal,CallReconciliationError
 from codex_deepseek.image_transport import ImageTransport,TransportPolicy
 from test_image_transport import FakeFiles,payload
@@ -13,7 +13,7 @@ KEY='synthetic-secret-never-real'
 
 def receipt(ref='request-one',**extra):
     value={'id':ref,'status':'owner_lost','response_id':'gen-own-'+ref,'requested_model':MODEL,
-      'requested_upstream_model':MODEL,'requested_provider':'morph/fp8',
+      'requested_upstream_model':UPSTREAM_MODEL,'requested_provider':'morph/fp8',
       'adaptations':{'image_transport':{'preparation':{'credential_scope':SCOPE},'consumption_status':'unknown'}}}
     value.update(extra);return value
 
@@ -30,8 +30,8 @@ def database(path,receipts):
 
 def evidence(value,**updates):
     result={'lookup_status':'found','inference_requests':0,'receipt_id':value['id'],'response_id':value['response_id'],
-      'requested':{'upstream_model':MODEL,'provider':value['requested_provider']},
-      'observed':{'id':value['response_id'],'provider_name':'Morph','model':MODEL,'cancelled':False,'finish_reason':'stop','native_finish_reason':'stop'},
+      'requested':{'upstream_model':UPSTREAM_MODEL,'provider':value['requested_provider']},
+      'observed':{'id':value['response_id'],'provider_name':'Morph','model':UPSTREAM_MODEL,'cancelled':False,'finish_reason':'stop','native_finish_reason':'stop'},
       'model_identity':{'matches_requested':True,'status':'exact_id'},'generation_lookup':{'attempts':[{'http_status':200}]}}
     result.update(updates);return result
 
@@ -182,8 +182,8 @@ def test_read_only_receipt_cannot_create_missing_db_or_accept_wrong_schema(tmp_p
 def test_sanitized_actual_own_generation_schema_fixture():
     # Captured from our 2026-10-22 small Morph probe; IDs replaced, no network.
     value=receipt();data=evidence(value)
-    data['observed'].update(api_type='completions',model='deepseek/deepseek-v4.1-flash-20261017',cancelled=False,finish_reason='stop',native_finish_reason='stop')
-    data['model_identity'].update(status='verified_canonical_alias',matches_requested=True,proof={'http_status':200,'raw_sha256':'a'*64,'metadata':{'id':MODEL,'canonical_slug':'deepseek/deepseek-v4.1-flash-20261017'}})
+    data['observed'].update(api_type='completions',model='deepseek/deepseek-v4.1-flash-20261214',cancelled=False,finish_reason='stop',native_finish_reason='stop')
+    data['model_identity'].update(status='verified_canonical_alias',matches_requested=True,proof={'http_status':200,'raw_sha256':'a'*64,'metadata':{'id':UPSTREAM_MODEL,'canonical_slug':'deepseek/deepseek-v4.1-flash-20261214'}})
     assert generation_terminal(data,value)=='completed'
 
 
@@ -242,7 +242,7 @@ def test_claimed_model_match_must_have_matching_exact_or_alias_evidence(case):
     if case=='model_without_identity':data['observed']['model']='other/model'
     else:
         data['observed']['model']='canonical/model'
-        data['model_identity'].update(status='verified_canonical_alias',proof={'http_status':200,'raw_sha256':'a'*64,'metadata':{'id':MODEL,'canonical_slug':'canonical/model'}})
+        data['model_identity'].update(status='verified_canonical_alias',proof={'http_status':200,'raw_sha256':'a'*64,'metadata':{'id':UPSTREAM_MODEL,'canonical_slug':'canonical/model'}})
         if case=='alias_without_proof':data['model_identity'].pop('proof')
         if case=='alias_wrong_model':data['model_identity']['proof']['metadata']['id']='other/model'
         if case=='alias_bad_digest':data['model_identity']['proof']['raw_sha256']='invalid'

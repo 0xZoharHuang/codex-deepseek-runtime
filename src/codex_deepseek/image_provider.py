@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import urlencode,urlsplit
 from .image_transport import ImageTransport,OpenRouterFilesBackend,TransportPolicy,_strict_json,_private_directory
 from .platforms import private_fd,replace_file,sqlite_filename
-from .protocol import MODEL
+from .protocol import MODEL, UPSTREAM_MODEL
 
 POLICIES={'default','default-fallback','system'}
 
@@ -93,7 +93,7 @@ class ImageProvider:
     def record(self,ref,**updates):
         with closing(self._db()) as db, db:
             row=db.execute('SELECT record FROM calls WHERE id=?',(ref,)).fetchone()
-            value=_strict_json(row[0]) if row else {'id':ref,'status':'running','response_id':None,'requested_model':MODEL,'requested_upstream_model':MODEL,'requested_provider':None,'adaptations':{'image_transport':{}}}
+            value=_strict_json(row[0]) if row else {'id':ref,'status':'running','response_id':None,'requested_model':MODEL,'requested_upstream_model':UPSTREAM_MODEL,'requested_provider':None,'adaptations':{'image_transport':{}}}
             image=value['adaptations']['image_transport']
             for key,item in updates.items():
                 if key in {'status','response_id','requested_provider'}:value[key]=item
@@ -107,8 +107,8 @@ class ImageProvider:
         return _strict_json(row[0]) if row else None
     async def generation_reader(self,receipt,credentials,**kwargs):
         # Explicit provider maintenance: same native route/TLS, one GET, no inference.
-        key=credentials();identifier=receipt['response_id'];policy=self.config['native_outbound_policy']
-        result={'receipt_id':receipt['id'],'response_id':identifier,'requested':{'upstream_model':MODEL,'provider':receipt['requested_provider']},'inference_requests':0,'lookup_status':'not_found','generation_lookup':{'attempts':[]},'model_identity':{'matches_requested':None},'observed':None}
+        key=credentials();identifier=receipt['response_id'];upstream_model=receipt['requested_upstream_model'];policy=self.config['native_outbound_policy']
+        result={'receipt_id':receipt['id'],'response_id':identifier,'requested':{'upstream_model':upstream_model,'provider':receipt['requested_provider']},'inference_requests':0,'lookup_status':'not_found','generation_lookup':{'attempts':[]},'model_identity':{'matches_requested':None},'observed':None}
         async with self.native.request('GET','https://openrouter.ai/api/v1/generation?'+urlencode({'id':identifier}),api_key=key,policy=policy) as response:
             status=response.status
             row={'http_status':status}
@@ -124,10 +124,10 @@ class ImageProvider:
             result['observed']={name:data.get(name) for name in names}
             if any(v is not None and type(v) not in {str,bool,int,float} for v in result['observed'].values()):raise ValueError('Invalid generation metadata')
             result['lookup_status']='found'
-        if result['observed']['model']==MODEL:
+        if result['observed']['model']==upstream_model:
             result['model_identity']={'matches_requested':True,'status':'exact_id'};return result
         import hashlib
-        async with self.native.request('GET','https://openrouter.ai/api/v1/model/'+MODEL,api_key=key,policy=policy) as response:
+        async with self.native.request('GET','https://openrouter.ai/api/v1/model/'+upstream_model,api_key=key,policy=policy) as response:
             status=response.status;proof={'http_status':status}
             if status==200:
                 raw=await bounded_metadata(response)
@@ -135,7 +135,7 @@ class ImageProvider:
                 data=_strict_json(raw).get('data',{});metadata={name:data.get(name) for name in ('id','canonical_slug')}
                 if not all(isinstance(v,str) for v in metadata.values()):raise ValueError('Invalid model metadata')
                 proof.update(metadata=metadata,raw_sha256=hashlib.sha256(raw).hexdigest())
-                matched=metadata['id']==MODEL and metadata['canonical_slug']==result['observed']['model']
+                matched=metadata['id']==upstream_model and metadata['canonical_slug']==result['observed']['model']
                 result['model_identity']={'matches_requested':matched,'status':'verified_canonical_alias' if matched else 'model_mismatch','proof':proof}
             else:
                 advice=response.headers.get('Retry-After');proof['error']={'headers':{'retry-after':advice} if advice and len(advice)<=128 and key not in advice else {}}
