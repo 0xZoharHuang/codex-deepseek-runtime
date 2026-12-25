@@ -100,7 +100,7 @@ jobs:
             test -f "$CDS_REVIEWED_ARCHIVE"
             args+=(--native-archive "$CDS_REVIEWED_ARCHIVE")
           fi
-          python -I -B ci/qualify_installed_release.py --root "$RUNNER_TEMP/cds-normal-install" --evidence "$RUNNER_TEMP/cds-installed-evidence/install" "${args[@]}"
+          python -I -B ci/qualify_installed_release.py --root "$RUNNER_TEMP/cds-normal-install" --evidence "$RUNNER_TEMP/cds-installed-evidence/install" ${args[@]+"${args[@]}"}
       - name: Exact source archive for existing offline checks
         shell: bash
         run: |
