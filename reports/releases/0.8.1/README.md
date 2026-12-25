@@ -16,7 +16,9 @@ OpenRouter 默认入口改为请求 `deepseek/deepseek-v4.1-flash-1214`，并自
 
 ## 验证范围
 
-安装源码 identity 为 `79703c476b9a1bc302f5`。以下托管验收在提交 `90a72c5` 上完成，之后只改动文档。
+正式标签 `v0.8.1` 的安装源码 identity 为 `b3494aad0c99c9074002`。标签内的本页误写为验收提交 `90a72c5` 的 `79703c476b9a1bc302f5`。两者的程序代码相同，差异来自计入 identity 的 README。
+
+以下托管验收在 `90a72c5` 上完成。正式标签另行重跑：[macOS 与 Linux](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51805318704)、[Windows](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51805308442)。
 
 - macOS Apple Silicon：[托管环境](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51803376140)完成安装、22 项原生检查和 3901 项离线回归，另有 70 项跳过。维护者的 Mac 上另以真实模型验证了新会话、旧会话续聊和并行子智能体，并从 1017 查询到 1214。
 - Linux x86_64：[托管环境](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51803376140)完成安装、22 项原生检查和 3902 项离线回归，另有 69 项跳过。没有进行真实模型对话。
