@@ -16,4 +16,10 @@ OpenRouter 默认入口改为请求 `deepseek/deepseek-v4.1-flash-1214`，并自
 
 ## 验证范围
 
-macOS Apple Silicon 完成离线回归、安装和真实对话。Windows 与 Linux 尚未在本版重新安装验收。
+安装源码 identity 为 `79703c476b9a1bc302f5`。以下托管验收在提交 `90a72c5` 上完成，之后只改动文档。
+
+- macOS Apple Silicon：[托管环境](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51803376140)完成安装、22 项原生检查和 3901 项离线回归，另有 70 项跳过。维护者的 Mac 上另以真实模型验证了新会话、旧会话续聊和并行子智能体，并从 1017 查询到 1214。
+- Linux x86_64：[托管环境](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51803376140)完成安装、22 项原生检查和 3902 项离线回归，另有 69 项跳过。没有进行真实模型对话。
+- Windows x86_64：[托管环境](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51803366210)从候选分支完成安装和 719 项回归，包括模型跟随与旧推理登记。没有进行真实模型对话。
+
+[首轮 macOS 与 Linux 验收](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51801934145)未通过：macOS 的验收脚本在 bash 3.2 下展开空参数失败，Linux 有一项测试因测试代码未关闭数据库连接而失败。[首轮 Windows 验收](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51801924915)因从分支启动被流程拒绝。三处均与运行时代码无关，修正后重跑通过。

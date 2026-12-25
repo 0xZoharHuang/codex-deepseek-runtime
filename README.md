@@ -118,7 +118,7 @@ Linux 的既有实际宿主包括 Ubuntu 24.04 GNU / WSL、普通 Linux UID。�
 
 ## 安装并运行
 
-先在发行页确认本平台的 v0.8.0 可用，再按上表获取固定 tag 的源码。安装器会校验平台、构建配方、工具链、归档摘要和完整文件清单。正常安装无需编译 Rust。
+先在发行页确认 v0.8.0 的本平台原生归档可用，再按上表获取固定 tag 的源码。安装器会校验平台、构建配方、工具链、归档摘要和完整文件清单。正常安装无需编译 Rust。
 
 已有任务继续使用自己的不可变入口。并行验证或升级先用新目录及下文 --no-activate，当前任务完成后再切换，不覆盖正在使用的启动器、profile 或 sandbox 目录。
 
@@ -186,9 +186,9 @@ Windows 安装升级会同步更新已有且校验为本项目管理的 `cds.exe
 
 ### 下载受限或并行验证版本
 
-检出 v0.8.0 后，下载该 tag 的平台清单所指定的原生归档。手工传入清单时，目标平台和原生构建配方仍须匹配当前源码，归档须匹配清单中的 SHA-256。
+检出 v0.8.1 后，下载该 tag 的平台清单所指定的原生归档。手工传入清单时，目标平台和原生构建配方仍须匹配当前源码，归档须匹配清单中的 SHA-256。
 
-| 平台 | v0.8.0 内的清单 | 本地应提供的归档 |
+| 平台 | v0.8.1 内的清单 | 本地应提供的归档 |
 | --- | --- | --- |
 | Windows x86_64 | [Windows 清单](native/runtime-x86_64-pc-windows-msvc.json) | [P43 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.8.0/codex-deepseek-native-0.8.0-x86_64-pc-windows-msvc.tar.gz) |
 | Linux x86_64 GNU | [Linux 清单](native/runtime-x86_64-unknown-linux-gnu.json) | [P43 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.8.0/codex-deepseek-native-0.8.0-x86_64-unknown-linux-gnu.tar.gz) |
@@ -198,7 +198,7 @@ Windows 安装升级会同步更新已有且校验为本项目管理的 `cds.exe
 python install.py --native-archive "C:\verified\codex-deepseek-native-0.8.0-x86_64-pc-windows-msvc.tar.gz"
 ```
 
-Linux 和 macOS 同样从 v0.8.0 源码运行 `python3 install.py --native-archive <本平台归档>`。使用 `--wheelhouse <目录>` 时，安装器仍会检查 Python 依赖的固定散列。
+Linux 和 macOS 同样从 v0.8.1 源码运行 `python3 install.py --native-archive <本平台归档>`。使用 `--wheelhouse <目录>` 时，安装器仍会检查 Python 依赖的固定散列。
 
 `--root <新安装目录> --no-activate` 保留当前命令入口，但仍会初始化新目录中的 `codex-home`。并行验证应使用此前不存在的新 root 和独立 home。直接运行不可变入口时，要显式设置相应 `CODEX_DEEPSEEK_HOME`；Windows 也可使用交付时已绑定 home 的绝对入口。不要假定通用入口会覆盖继承的 home 设置。
 
