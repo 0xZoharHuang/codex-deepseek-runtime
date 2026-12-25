@@ -20,13 +20,13 @@ import aiohttp
 from aiohttp import web
 from aiohttp.web_log import AccessLogger
 
-from .protocol import Events, MODEL, UPSTREAM_MODEL, PROVIDER, SERIAL_PROVIDER, STRUCTURED_PROVIDER, PEER_HOSTED_PROVIDER, ProtocolError, encode_sse, prepare, validate_response, provider_failure_diagnostic, redact_provider_failure, redact_provider_trace
+from .protocol import Events, MODEL, PROVIDER, SERIAL_PROVIDER, STRUCTURED_PROVIDER, PEER_HOSTED_PROVIDER, ProtocolError, encode_sse, prepare, validate_response, provider_failure_diagnostic, redact_provider_failure, redact_provider_trace
 
 from .state import Store
 from .request_metadata import native_request_metadata
 from .opaque_replay import (ROUTE_PREFIXES, ReplayIdentity, ensure_replay_identity,
                             has_legacy_history, opaque_items, require_route, verified_history)
-from . import official, thread_routes
+from . import official, thread_routes, upstream_model
 from .native_http import NativeTransport, NativeRawUnsupported, network_policy
 from .error_privacy import (response_headers, safe_error_body, error_body_fallback, sensitive_http_value,
                             _http_error_diagnostic, safe_error_text, filter_error_headers,
@@ -46,10 +46,6 @@ BUFFERED_PROGRESS_INTERVAL = 30
 BUFFERED_PROGRESS = encode_sse({"type": "response.in_progress"})
 # Exact aliases and endpoint tag/display names verified by the fixed model's
 # OpenRouter catalog. Omitted/null observations remain unknown, not route proof.
-_OBSERVED_MODELS = frozenset({
-    UPSTREAM_MODEL, UPSTREAM_MODEL.split("/", 1)[1],
-    "deepseek/deepseek-v4.1-flash-20261214", "deepseek-v4.1-flash-20261214",
-})
 _OBSERVED_PROVIDERS = {
     PROVIDER: frozenset({PROVIDER, "DeepSeek"}),
     STRUCTURED_PROVIDER: frozenset({STRUCTURED_PROVIDER, "Morph"}),
@@ -63,7 +59,7 @@ class UpstreamIdentityError(ProtocolError):
     """An upstream identity field failed the pinned-route checks."""
 
 
-def validate_observed_identity(value, requested_provider, *, failed=False, incomplete=False):
+def validate_observed_identity(value, requested_provider, *, requested_model=None, failed=False, incomplete=False):
     """Reject explicit contradictions; an error-only unknown is no attestation."""
     error_incomplete = False
     if incomplete:
@@ -81,8 +77,9 @@ def validate_observed_identity(value, requested_provider, *, failed=False, incom
             continue
         if not isinstance(item, str) or not item:
             raise UpstreamIdentityError("Observed upstream " + name + " must be a nonempty string")
-        accepted = _OBSERVED_MODELS if name == "model" else _OBSERVED_PROVIDERS[requested_provider]
-        if not failed and item not in accepted:
+        accepted = (upstream_model.satisfies(requested_model or upstream_model.current(), item, requested_provider)
+                    if name == "model" else item in _OBSERVED_PROVIDERS[requested_provider])
+        if not failed and not accepted:
             if name == "model" and item == "unknown" and error_incomplete:
                 continue  # Preserve the original error, never claim model identity.
             raise UpstreamIdentityError("Upstream returned an incompatible " + name + ": " + item)
@@ -455,7 +452,7 @@ def _explicit_hosted_opaque_move(current, alternate, provider, note):
 
 
 class Gateway:
-    def __init__(self, key: str, token: str, store: Store, catalog: dict, *, listen_socket=None, trace_source=None, native_http_binary=None, external_port=None, ordinary_default_provider=PROVIDER, peer_hosted_provider=None, ordinary_fallback_provider=None, provider_config_sha256=None, search_key=None, platform_model=None):
+    def __init__(self, key: str, token: str, store: Store, catalog: dict, *, follow_upstream=False, listen_socket=None, trace_source=None, native_http_binary=None, external_port=None, ordinary_default_provider=PROVIDER, peer_hosted_provider=None, ordinary_fallback_provider=None, provider_config_sha256=None, search_key=None, platform_model=None):
         from .provider_config import validate, digest
         policy={"schema":1,"ordinary_default_provider":ordinary_default_provider}
         if peer_hosted_provider is not None:policy["peer_hosted_provider"]=peer_hosted_provider
@@ -506,6 +503,8 @@ class Gateway:
         self.external_port = external_port
         self.images = None
         self.image_gc = None
+        self.follow_upstream = follow_upstream and platform_model is None and store is not None
+        self.upstream_follower = None
 
     async def __aenter__(self):
         self.client = NativeTransport(self.upstream,binary=self.native_http_binary,metadata_path=self.store.path.parent/'native-http.json' if self.store else None)
@@ -533,12 +532,20 @@ class Gateway:
         if self.external_port is not None:
             self.port=self.external_port
             if self.image_gc is not None:self.image_gc.start()
+            self._start_upstream_follower()
             return self
         site = web.SockSite(self.runner,self.listen_socket) if self.listen_socket else web.TCPSite(self.runner, "127.0.0.1", 0)
         await site.start()
         self.port = self.runner.addresses[0][1]
         if self.image_gc is not None:self.image_gc.start()
+        self._start_upstream_follower()
         return self
+
+    def _start_upstream_follower(self):
+        if self.follow_upstream:
+            state = self.store.path.parent
+            upstream_model.load(state)
+            self.upstream_follower = asyncio.create_task(upstream_model.follow(self.client, self._read_credential, state))
 
     async def accept_socket(self,connection):
         try:
@@ -549,6 +556,9 @@ class Gateway:
 
     async def __aexit__(self, *exc):
         await self.runner.cleanup()
+        if self.upstream_follower is not None:
+            self.upstream_follower.cancel()
+            await asyncio.gather(self.upstream_follower, return_exceptions=True)
         if self.image_gc is not None:await self.image_gc.stop()
         try:
             if self.alpha_search is not None:
@@ -625,7 +635,7 @@ class Gateway:
         key = self.credential_source() if callable(self.credential_source) else self.credential_source
         if not isinstance(key, str) or not key:
             return False
-        url = 'https://openrouter.ai/api/v1/models/' + UPSTREAM_MODEL + '/endpoints'
+        url = 'https://openrouter.ai/api/v1/models/' + upstream_model.current() + '/endpoints'
         async with asyncio.timeout(8):
             async with self.client.request('GET', url, api_key=key, policy=policy) as response:
                 if response.status != 200:
@@ -807,7 +817,7 @@ class Gateway:
                         if value.get("provider") not in (None, "deepseek", "DeepSeek"):
                             raise UpstreamIdentityError("Unexpected DeepSeek Platform provider")
                     return
-                validate_observed_identity(value, selected, **options)
+                validate_observed_identity(value, selected, requested_model=payload.get("model"), **options)
             except UpstreamIdentityError:
                 status_value = value.get('status') if isinstance(value, dict) else None
                 identity_context = upstream_identity_context(phase, status_value)

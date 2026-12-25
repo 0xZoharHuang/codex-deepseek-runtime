@@ -277,7 +277,7 @@ async def worker(home,catalog,fd):
             except FileNotFoundError:
                 return None
         platform_model = provider_snapshot.get('platform_model')
-        async with Gateway(search_key if platform_model else credential,value['token'],store,json.loads(Path(catalog).read_text(encoding='utf-8')),listen_socket=sock,trace_source=trace_source,native_http_binary=executable(Path(value['native_binary']).parent,'codex-http-transport') if value.get('native_binary') else None,external_port=value['port'] if WINDOWS else None,ordinary_default_provider=provider_snapshot['ordinary_default_provider'],peer_hosted_provider=provider_snapshot.get('peer_hosted_provider'),ordinary_fallback_provider=provider_snapshot.get('ordinary_fallback_provider'),provider_config_sha256=value['provider_config_sha256'],search_key=search_key,
+        async with Gateway(search_key if platform_model else credential,value['token'],store,json.loads(Path(catalog).read_text(encoding='utf-8')),listen_socket=sock,follow_upstream=True,trace_source=trace_source,native_http_binary=executable(Path(value['native_binary']).parent,'codex-http-transport') if value.get('native_binary') else None,external_port=value['port'] if WINDOWS else None,ordinary_default_provider=provider_snapshot['ordinary_default_provider'],peer_hosted_provider=provider_snapshot.get('peer_hosted_provider'),ordinary_fallback_provider=provider_snapshot.get('ordinary_fallback_provider'),provider_config_sha256=value['provider_config_sha256'],search_key=search_key,
                            platform_model=platform_model) as gateway:
             if WINDOWS:
                 from .windows_sockets import Receiver

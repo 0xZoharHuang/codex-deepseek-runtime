@@ -9,7 +9,7 @@ import logging
 import re
 from dataclasses import dataclass
 from typing import Any
-from . import official
+from . import official, upstream_model
 from .protocol_errors import ProtocolError
 from .native_context import validate_native_runtime_context
 from .formats import parser as format_parser, validate as validate_format
@@ -18,8 +18,8 @@ from .search import tool as search_tool
 # Local identity: compiled native tool selection, saved threads and opaque replay
 # evidence are bound to this slug. It is not the model requested upstream.
 MODEL = "deepseek/deepseek-v4.1-flash-1017"
-# Exact OpenRouter snapshot requested, recorded in receipts and verified.
-UPSTREAM_MODEL = "deepseek/deepseek-v4.1-flash-1214"
+# Built-in OpenRouter snapshot; upstream_model.current() may follow a newer one.
+UPSTREAM_MODEL = upstream_model.DEFAULT
 PROVIDER = "deepseek"
 STRUCTURED_PROVIDER = "morph/fp8"
 SERIAL_PROVIDER = "primeintellect"
@@ -708,7 +708,7 @@ def prepare(body: dict, search_store: Any = None, *, ordinary_default_provider: 
     # OpenRouter's Responses schema has no client_metadata field.
     result = copy.deepcopy({key: value for key, value in body.items() if key != "client_metadata"})
     if platform_model is None:
-        result["model"] = UPSTREAM_MODEL
+        result["model"] = upstream_model.current()
     # DeepSeek always allows parallel generation, but its OpenRouter endpoint does
     # not advertise the optional parameter. Omitting true preserves that behavior.
     serial = result.get("parallel_tool_calls") is False and bool(result.get("tools"))

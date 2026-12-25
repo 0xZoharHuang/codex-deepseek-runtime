@@ -7,8 +7,8 @@ import os
 from pathlib import Path
 import re
 
-from . import official
-from .protocol import MODEL, UPSTREAM_MODEL, PROVIDER, STRUCTURED_PROVIDER, ProtocolError
+from . import official, upstream_model
+from .protocol import MODEL, PROVIDER, STRUCTURED_PROVIDER, ProtocolError
 
 MAX_ITEM_BYTES = 1024 * 1024
 PREFIX = 'opaque-reasoning-v1:'
@@ -297,7 +297,7 @@ def require_route(payload, provider):
         if payload.get("model") == PLATFORM_ROUTES[provider] and "provider" not in payload:
             return
         raise ProtocolError("Opaque reasoning requires the original DeepSeek Platform model")
-    if payload.get('model') == UPSTREAM_MODEL and payload['provider']['only'] == [provider]:
+    if upstream_model.is_flash(payload.get('model')) and payload['provider']['only'] == [provider]:
         return
     if provider == PROVIDER:
         raise ProtocolError('Opaque reasoning requires its original official DeepSeek model route')

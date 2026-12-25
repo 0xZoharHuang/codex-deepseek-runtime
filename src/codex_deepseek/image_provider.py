@@ -6,7 +6,8 @@ from pathlib import Path
 from urllib.parse import urlencode,urlsplit
 from .image_transport import ImageTransport,OpenRouterFilesBackend,TransportPolicy,_strict_json,_private_directory
 from .platforms import private_fd,replace_file,sqlite_filename
-from .protocol import MODEL, UPSTREAM_MODEL
+from . import upstream_model as upstream
+from .protocol import MODEL
 
 POLICIES={'default','default-fallback','system'}
 
@@ -93,7 +94,7 @@ class ImageProvider:
     def record(self,ref,**updates):
         with closing(self._db()) as db, db:
             row=db.execute('SELECT record FROM calls WHERE id=?',(ref,)).fetchone()
-            value=_strict_json(row[0]) if row else {'id':ref,'status':'running','response_id':None,'requested_model':MODEL,'requested_upstream_model':UPSTREAM_MODEL,'requested_provider':None,'adaptations':{'image_transport':{}}}
+            value=_strict_json(row[0]) if row else {'id':ref,'status':'running','response_id':None,'requested_model':MODEL,'requested_upstream_model':upstream.current(),'requested_provider':None,'adaptations':{'image_transport':{}}}
             image=value['adaptations']['image_transport']
             for key,item in updates.items():
                 if key in {'status','response_id','requested_provider'}:value[key]=item

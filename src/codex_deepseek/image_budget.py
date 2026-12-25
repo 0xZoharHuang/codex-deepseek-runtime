@@ -11,7 +11,8 @@ import sys
 
 from .image_transport import ImageTransportError, _strict_json, plan_image_budget
 from .image_provider import load_image_config, parse_image_config
-from .protocol import UPSTREAM_MODEL, PROVIDER, STRUCTURED_PROVIDER, SERIAL_PROVIDER
+from . import upstream_model
+from .protocol import PROVIDER, STRUCTURED_PROVIDER, SERIAL_PROVIDER
 
 MAX_REQUEST_BYTES = 96 * 1024 * 1024
 _REQUEST_FIELDS = {
@@ -85,7 +86,7 @@ def validate_normalized_request(value):
     """
     if not isinstance(value, dict) or not set(value) <= _REQUEST_FIELDS:
         raise ValueError('Unsupported normalized request fields')
-    if value.get('model') != UPSTREAM_MODEL or value.get('store') is not False:
+    if not upstream_model.is_flash(value.get('model')) or value.get('store') is not False:
         raise ValueError('Request is not normalized for the pinned stateless model')
     provider = value.get('provider')
     if (not isinstance(provider, dict)

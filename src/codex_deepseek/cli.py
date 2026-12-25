@@ -17,10 +17,10 @@ import tempfile
 
 import aiohttp
 
-from . import official
+from . import official, upstream_model
 from .gateway import Gateway, Store
 from .state import migrate_searches
-from .protocol import MODEL, UPSTREAM_MODEL, PROVIDER, SERIAL_PROVIDER, STRUCTURED_PROVIDER, PEER_HOSTED_PROVIDER
+from .protocol import MODEL, PROVIDER, SERIAL_PROVIDER, STRUCTURED_PROVIDER, PEER_HOSTED_PROVIDER
 from .policy import bindings, check_cli, isolated_path
 from .bootstrap import module_command, module_environment
 from .service import ProviderService
@@ -244,6 +244,7 @@ def _verified_generation(generation, response_id, selected, ordinary_provider, f
 async def doctor(key: str | None, gateway, store, home, *, native_binary: Path) -> int:
     """Probe the actual native runtime, then verify its billed provider receipt."""
     work=home/'provider-state/doctor-work'
+    upstream_model.load(home/'provider-state')
     private_directory(work)
     flags={'mcp_servers':'{}','web_search':'"disabled"','model_reasoning_effort':'"low"',
            **{'features.'+name:'false' for name in ['apps','plugins','memories','multi_agent','multi_agent_v2','shell_tool','code_mode','code_mode_only']}}
@@ -287,7 +288,7 @@ async def doctor(key: str | None, gateway, store, home, *, native_binary: Path) 
     fallback_provider=(gateway.metadata.get('provider_config') or {}).get('ordinary_fallback_provider')
     verified=_verified_generation(generation,response_id,selected,ordinary_provider,fallback_provider)
     result={'status':'connected' if verified else 'provider_verification_failed',
-            'model':MODEL,'upstream_model':UPSTREAM_MODEL,'provider':provider,'fallbacks':fallback_provider is not None,'response_id':response_id,'native_version':NATIVE_VERSION,
+            'model':MODEL,'upstream_model':upstream_model.current(),'provider':provider,'fallbacks':fallback_provider is not None,'response_id':response_id,'native_version':NATIVE_VERSION,
             'generation_id':generation_id,'generation_model':generation_model,'selected_provider':selected,
             'native_thread':thread,'network_policy':policy,'text':answer,'echo_expected':'CONNECTED','echo_exact_match':answer.strip()=='CONNECTED',
             'provider_verification':verification,'structured_provider':STRUCTURED_PROVIDER,'serial_provider':SERIAL_PROVIDER,
@@ -403,7 +404,7 @@ async def run(arguments: list[str]) -> int:
                                   "release_environment": sys.prefix, "model_catalog": str(catalog_file)}, indent=2))
                 return 0
             if arguments == ["runtime","status"]:
-                print(json.dumps({"native": str(binary), "version": NATIVE_VERSION, "model": MODEL, "upstream_model": UPSTREAM_MODEL,
+                print(json.dumps({"native": str(binary), "version": NATIVE_VERSION, "model": MODEL, "upstream_model": upstream_model.read(runtime_home/"provider-state")["model"],
                                   "provider": gateway.metadata["ordinary_default_provider"],
                                   "provider_config_sha256": gateway.metadata["provider_config_sha256"], "structured_provider": STRUCTURED_PROVIDER,
                                   "web_search_backend": "deepseek-standalone" if standalone_search else "openrouter-hosted",

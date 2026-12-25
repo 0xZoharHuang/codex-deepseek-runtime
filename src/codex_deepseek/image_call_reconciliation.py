@@ -13,15 +13,14 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-from .protocol import MODEL, UPSTREAM_MODEL
+from .protocol import MODEL
+from .upstream_model import is_flash
 from .platforms import sqlite_filename
 from .image_provider import atomic_write as _atomic_write
 from .image_maintenance import retry_after_seconds
 from .image_transport import _file_lock, _strict_json, _private_directory
 
 
-# Receipts written before the upstream snapshot moved still name the earlier one.
-UPSTREAM_MODELS = frozenset({MODEL, UPSTREAM_MODEL})
 PROVIDERS = {'deepseek': 'DeepSeek', 'morph/fp8': 'Morph', 'primeintellect': 'PrimeIntellect'}
 RESPONSE_ID = re.compile(r'(?:gen|resp)[-_][A-Za-z0-9_-]{1,220}\Z')
 HEX = re.compile(r'[0-9a-f]{64}\Z')
@@ -195,7 +194,7 @@ async def reconcile_image_calls(transport, receipt_path: Path, state_path: Path,
                     image=(receipt.get('adaptations') or {}).get('image_transport')
                     if not isinstance(image,dict) or not isinstance(image.get('preparation'),dict) or image['preparation'].get('credential_scope')!=scope:
                         result['unknown']+=1;continue
-                    if receipt['requested_upstream_model'] not in UPSTREAM_MODELS or receipt['requested_provider'] not in PROVIDERS:
+                    if not is_flash(receipt['requested_upstream_model']) or receipt['requested_provider'] not in PROVIDERS:
                         result['unknown']+=1;continue
                     response_id=image.get('provider_response_id') or receipt.get('response_id')
                     if not isinstance(response_id,str) or not RESPONSE_ID.fullmatch(response_id):

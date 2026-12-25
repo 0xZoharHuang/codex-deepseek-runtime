@@ -1,6 +1,6 @@
 # Codex CLI + DeepSeek
 
-CDS 让原生 Codex CLI 使用 DeepSeek。默认走 OpenRouter 的固定快照，也可选择 DeepSeek Platform 官方直连。你可以直接在终端工作，也可以让另一个 agent 通过原生 `exec` 或 `app-server` 使用它。文件修改、工具执行、审批、沙箱、会话恢复和子智能体都由 Codex runtime 负责。每份 CDS 安装有独立的入口、凭据和会话目录。
+CDS 让原生 Codex CLI 使用 DeepSeek。默认走 OpenRouter，也可选择 DeepSeek Platform 官方直连。你可以直接在终端工作，也可以让另一个 agent 通过原生 `exec` 或 `app-server` 使用它。文件修改、工具执行、审批、沙箱、会话恢复和子智能体都由 Codex runtime 负责。每份 CDS 安装有独立的入口、凭据和会话目录。
 
 ## 选择模型
 
@@ -10,7 +10,7 @@ CDS 让原生 Codex CLI 使用 DeepSeek。默认走 OpenRouter 的固定快照�
 | 官方直连，处理截图、图表、工具返回的图片 | `codex-deepseek --platform deepseek-flash` | 支持 | DeepSeek Platform |
 | 官方直连，纯文本任务 | `codex-deepseek --platform deepseek-v4-pro` | 仅文本 | DeepSeek Platform |
 
-把 `--platform` 放在所有原生参数之前。直连时请求发送至 `https://api.deepseek.com/responses`，联网搜索使用官方 Alpha Search。直连每个模型有独立的会话、网关和模型目录。官方模型名称会随服务端升级，OpenRouter 入口固定请求 `deepseek/deepseek-v4.1-flash-1214`。为兼容原生程序和已有会话，本地目录标识沿用 `deepseek/deepseek-v4.1-flash-1017`。
+把 `--platform` 放在所有原生参数之前。直连时请求发送至 `https://api.deepseek.com/responses`，联网搜索使用官方 Alpha Search。直连每个模型有独立的会话、网关和模型目录。官方模型名称会随服务端升级，OpenRouter 入口从 `deepseek/deepseek-v4.1-flash-1214` 起自动跟随 DeepSeek Flash 的更新快照，用 `runtime status` 的 `upstream_model` 查看当前选择。为兼容原生程序和已有会话，本地目录标识沿用 `deepseek/deepseek-v4.1-flash-1017`。
 
 macOS 和 Linux 从进程环境读取 `DEEPSEEK_API_KEY`。Windows 读取当前用户的 Generic 凭据 `ai.codex.deepseek.platform`。在准备好相应凭据后执行以下命令（Windows 使用 `codex-deepseek.exe`）。
 
@@ -34,7 +34,7 @@ codex-deepseek --platform deepseek-v4-pro app-server
 
 ## 历史版本
 
-v0.8.1 把 OpenRouter 上游快照从 1017 更新到 1214，三平台继续使用 v0.8.0 已发布的原生归档。[v0.8.1 说明](reports/releases/0.8.1/README.md)
+v0.8.1 把 OpenRouter 上游快照从 1017 更新到 1214 并自动跟随后续更新，三平台继续使用 v0.8.0 已发布的原生归档。[v0.8.1 说明](reports/releases/0.8.1/README.md)
 
 Windows 的官方 Alpha Search 凭据从当前员工的 Windows Generic 凭据 `ai.codex.deepseek.platform` 读取。OpenRouter 仍使用独立目标 `ai.codex.deepseek.openrouter`。Linux 和 macOS 继续使用 `DEEPSEEK_API_KEY`。[v0.7.22 部署与回读](reports/releases/0.7.22/README.md)
 
