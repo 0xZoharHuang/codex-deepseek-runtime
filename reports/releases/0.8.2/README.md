@@ -19,3 +19,9 @@
 
 - 用 171,884 行、339 MB 的合成库在 macOS Apple Silicon 上测量，数据在系统缓存中：单次检查从 65.9 毫秒降到 0.5 毫秒，首次建立索引约 0.2 秒，库增大约 3 MB。
 - `tests/test_receipt_growth.py` 用 10 万行的库检查查询计划和读取量，并覆盖旧库升级、按时间检查和成批接收连接。
+- 安装源码 identity 为 `5b51ae122d0a9de6728c`。以下托管验收在提交 `b7651dc` 上完成，之后只补充本页。
+- macOS Apple Silicon 与 Linux x86_64：[托管环境](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51969519474)完成安装、各 22 项原生检查和离线回归。macOS 通过 3908 项、跳过 70 项，Linux 通过 3909 项、跳过 69 项。
+- Windows x86_64：[托管环境](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51969510451)完成安装和 726 项回归，包括上述大表测试。
+- 维护者的 Mac 以真实模型验证了新会话、旧会话续聊和并行子智能体，空闲约 2 分钟后服务正常退出。
+
+Windows 与 Linux 没有进行真实模型对话。数据库不在系统缓存时的耗时没有单独测量。
