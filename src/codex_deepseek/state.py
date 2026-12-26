@@ -16,6 +16,12 @@ from .platforms import private_directory, sqlite_filename
 
 SCHEMA_VERSION = 3
 SERVICE_CLIENT_PREFIX = "service-launcher-v1:"
+# Receipts are kept: saved reasoning is replayed only against its own receipt.
+# Lookups made while serving must therefore not depend on the table's size.
+RECEIPT_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS receipts_running ON receipts(owner_id) WHERE status='running'",
+    "CREATE INDEX IF NOT EXISTS receipts_context ON receipts(context_key,started)",
+)
 
 
 
@@ -60,6 +66,9 @@ class Store:
         for name in ('provider', 'owner_id', 'context_key', 'network_policy', 'route_reason', 'structured_output_mapping', 'native_request'):
             if name not in columns:
                 self.db.execute(f'ALTER TABLE receipts ADD COLUMN {name} TEXT')
+        # Additive like thread_routes: older releases ignore these and SQLite keeps them current.
+        for statement in RECEIPT_INDEXES:
+            self.db.execute(statement)
         self.db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
         self.db.commit()
         self.reconcile()

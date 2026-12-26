@@ -320,6 +320,25 @@ def idle_retirement(home):
         raise
 
 
+class IdleWatch:
+    """Check for native owners on a clock, never once per accepted connection."""
+    def __init__(self,home,limit):
+        self.home=home;self.limit=limit;self.interval=min(2,limit/4);self.reset()
+
+    def reset(self):
+        self.idle=time.monotonic();self.due=self.idle
+
+    def retirement(self):
+        """Return the held startup lock once this profile has stayed idle."""
+        now=time.monotonic()
+        if now<self.due:return None
+        try:
+            if native_active(self.home):self.idle=time.monotonic()
+            elif time.monotonic()-self.idle>self.limit:return idle_retirement(self.home)
+            return None
+        finally:self.due=time.monotonic()+self.interval
+
+
 def _provider_listener(home,previous):
     sock=socket.socket()
     try:
@@ -363,7 +382,8 @@ def _supervise(home,catalog,native_binary,provider_snapshot=None):
         value['platform_model'] = provider_snapshot['platform_model']
     if 'peer_hosted_provider' in provider_snapshot:value['peer_hosted_provider']=provider_snapshot['peer_hosted_provider']
     if 'ordinary_fallback_provider' in provider_snapshot:value['ordinary_fallback_provider']=provider_snapshot['ordinary_fallback_provider']
-    atomic_json(path,value);stopped=False;child=None;idle=time.monotonic();failures=[];retirement=None
+    atomic_json(path,value);stopped=False;child=None;failures=[];retirement=None
+    watch=IdleWatch(home,float(os.environ.get('CODEX_DEEPSEEK_SERVICE_IDLE_SECONDS','120')))
     def stop(signum,frame):
         nonlocal stopped
         stopped=True
@@ -377,12 +397,10 @@ def _supervise(home,catalog,native_binary,provider_snapshot=None):
             value.update(worker_pid=child.pid,worker_birth=identity(child.pid));atomic_json(path,value)
             if WINDOWS:
                 from .windows_sockets import Broker, HandoffError
-                broker=Broker(sock,child);idle=time.monotonic()
+                broker=Broker(sock,child);watch.reset()
             while child.poll() is None and not stopped:
-                if native_active(home):idle=time.monotonic()
-                if time.monotonic()-idle>float(os.environ.get('CODEX_DEEPSEEK_SERVICE_IDLE_SECONDS','120')):
-                    retirement=idle_retirement(home)
-                    if retirement is not None:stopped=True
+                retirement=watch.retirement()
+                if retirement is not None:stopped=True;break
                 if WINDOWS:
                     try:broker.accept(.1)
                     except HandoffError:

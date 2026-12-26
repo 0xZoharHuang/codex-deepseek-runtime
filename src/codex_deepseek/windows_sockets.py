@@ -49,6 +49,10 @@ def send(stream,value):
 class HandoffError(RuntimeError):pass
 
 
+# Matches the listener backlog, so one batch can empty it.
+BATCH=128
+
+
 class Broker:
     def __init__(self,listener,process):
         self.listener=listener;self.listener.setblocking(False);self.process=process;self.messages=Messages(process.stdout);self.sequence=0
@@ -59,12 +63,17 @@ class Broker:
         if ready!={'ready':True,'pid':process.pid}:raise RuntimeError('Windows socket worker did not establish its owned control channel')
 
     def accept(self,timeout=.1):
+        """Hand over every waiting connection; return to the supervisor in between batches."""
         if not select.select([self.listener],[],[],timeout)[0]:return
-        try:connection,_=self.listener.accept()
-        except BlockingIOError:return
-        except OSError as error:
-            if error.winerror==10054:return
-            raise
+        for _ in range(BATCH):
+            try:connection,_=self.listener.accept()
+            except BlockingIOError:return
+            except OSError as error:
+                if error.winerror==10054:continue
+                raise
+            self.hand_over(connection)
+
+    def hand_over(self,connection):
         try:
             self.sequence+=1
             send(self.process.stdin,{'id':self.sequence,'socket':connection.share(self.process.pid).hex()})
