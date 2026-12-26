@@ -156,9 +156,16 @@ CAPACITY_RESET_CONTINUATION_TESTS = (
     'session::capacity_reset_continuation::tests::local_reset_with_old_gap_keeps_native_hook_and_writer_contract::stopped_native_hook_changes_no_history_window_checkpoint_or_model',
     'session::capacity_reset_continuation::tests::real_sampling_reset_then_413_fresh_old_gap_then_ordinary_preserves_current',
 )
+# New photos shrink before entering history; replayed history keeps its bytes.
+HISTORY_IMAGE_TESTS = tuple("image_preparation::tests::" + name for name in (
+    "new_photos_become_jpeg_while_replayed_history_keeps_its_bytes",
+    "detail_policies_apply_the_expected_budgets",
+    "preparation_preserves_small_image_bytes_and_replaces_remote_urls",
+    "upload_failure_keeps_resized_image_inline",
+))
 CAPACITY_TESTS = (CAPACITY_PREVIOUS_TESTS + CAPACITY_CANCELLATION_TESTS
                   + CAPACITY_TYPED_PROJECTION_TESTS + CAPACITY_TEXT_PROJECTION_TESTS
-                  + CAPACITY_RESET_CONTINUATION_TESTS)
+                  + CAPACITY_RESET_CONTINUATION_TESTS + HISTORY_IMAGE_TESTS)
 
 
 def suite_spec(suite: str) -> dict:

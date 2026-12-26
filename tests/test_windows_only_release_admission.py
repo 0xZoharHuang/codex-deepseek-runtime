@@ -87,13 +87,13 @@ def test_0722_windows_release_kept_the_entire_p42_component():
 
 
 @pytest.mark.parametrize("system,machine,filename", TARGETS)
-def test_direct_build_rejects_legacy_packages_and_only_admits_fresh_matching_manifests(monkeypatch, system, machine, filename):
+def test_rebuilt_source_rejects_previous_packages_and_only_admits_fresh_matching_manifests(monkeypatch, system, machine, filename):
     spec = importlib.util.spec_from_file_location("direct_candidate_install", ROOT / "install.py")
     installer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(installer)
     monkeypatch.setattr(installer.platform, "system", lambda: system)
     monkeypatch.setattr(installer.platform, "machine", lambda: machine)
-    old_path = PREVIOUS_RELEASE / filename
+    old_path = ROOT / "native/rollback/0.8.3" / filename
     with pytest.raises(SystemExit, match="not qualified for this source/toolchain/patch combination"):
         installer.runtime_manifest(old_path)
     current = ROOT / "native" / filename

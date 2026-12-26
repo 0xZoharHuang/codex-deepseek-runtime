@@ -1,0 +1,472 @@
+diff --git a/codex-rs/core/src/image_preparation.rs b/codex-rs/core/src/image_preparation.rs
+index 611f9e3..62b0bf0 100644
+--- a/codex-rs/core/src/image_preparation.rs
++++ b/codex-rs/core/src/image_preparation.rs
+@@ -28,8 +28,14 @@ use codex_utils_image::ImageProcessingError;
+ use codex_utils_image::PromptImageMode;
+ use codex_utils_image::data_url_from_bytes;
+ use codex_utils_image::load_data_url_for_prompt;
++use codex_utils_image::prefer_smaller_jpeg;
+ use tracing::warn;
+ 
++/// Matches the quality already used when a high-detail JPEG is resized.
++const RESIZED_JPEG_QUALITY: u8 = 85;
++/// Images that keep their detail, including crops the model asked to inspect, lose less.
++const DETAILED_JPEG_QUALITY: u8 = 95;
++
+ pub(crate) const IMAGE_PROCESSING_ERROR_PLACEHOLDER: &str =
+     "image content omitted because it could not be processed";
+ const IMAGE_TOO_LARGE_PLACEHOLDER: &str =
+@@ -42,6 +48,8 @@ const REMOTE_IMAGE_URL_PLACEHOLDER: &str =
+ pub(crate) enum ImagePreparationMode {
+     DetailBased,
+     UnifiedBudget,
++    /// Recorded history keeps its bytes so that upstream prompt caches stay valid.
++    Replay,
+ }
+ 
+ pub(crate) fn unified_image_budget_enabled(
+@@ -407,7 +415,7 @@ pub(crate) fn resize_image(
+             ImageDetailSetting::Original,
+             PromptImageMode::ORIGINAL_DETAIL,
+         ),
+-        ImagePreparationMode::DetailBased => match detail {
++        ImagePreparationMode::DetailBased | ImagePreparationMode::Replay => match detail {
+             None | Some(ImageDetail::Auto | ImageDetail::High) => {
+                 (ImageDetailSetting::High, PromptImageMode::HIGH_DETAIL)
+             }
+@@ -426,6 +434,13 @@ pub(crate) fn resize_image(
+             prepared_width: encoded.width,
+             prepared_height: encoded.height,
+         });
++    let encoded = if mode == ImagePreparationMode::Replay {
++        encoded
++    } else if resize.is_some() && effective_detail == ImageDetailSetting::High {
++        prefer_smaller_jpeg(encoded, RESIZED_JPEG_QUALITY)
++    } else {
++        prefer_smaller_jpeg(encoded, DETAILED_JPEG_QUALITY)
++    };
+     if mode == ImagePreparationMode::UnifiedBudget {
+         // Preserve accurate context-window accounting while older transports still require an
+         // image detail field. Responses Lite removes this compatibility hint before sending.
+diff --git a/codex-rs/core/src/image_preparation_tests.rs b/codex-rs/core/src/image_preparation_tests.rs
+index 72f2a04..310e0a7 100644
+--- a/codex-rs/core/src/image_preparation_tests.rs
++++ b/codex-rs/core/src/image_preparation_tests.rs
+@@ -668,3 +668,87 @@ fn preparation_errors_use_bounded_actionable_placeholders() {
+         assert_eq!(error.placeholder(), expected);
+     }
+ }
++
++#[tokio::test]
++async fn new_photos_become_jpeg_while_replayed_history_keeps_its_bytes() {
++    async fn prepare(image_url: &str, detail: ImageDetail, mode: ImagePreparationMode) -> String {
++        let mut items = vec![ResponseItem::Message {
++            status: None,
++            encrypted_content: None,
++            id: None,
++            role: "user".to_string(),
++            content: vec![ContentItem::InputImage {
++                image: ImageReference::Inline {
++                    image_url: image_url.to_string(),
++                },
++                detail: Some(detail),
++            }],
++            phase: None,
++            internal_chat_message_metadata_passthrough: None,
++        }];
++        prepare_response_items(
++            "image-preparation-thread",
++            /*ephemeral*/ false,
++            &mut items,
++            mode,
++            ImageResizeNoticeMode::Disabled,
++            &InlineAttachmentStore,
++        )
++        .await;
++        let ResponseItem::Message { content, .. } = &items[0] else {
++            panic!("expected message");
++        };
++        let [
++            ContentItem::InputImage {
++                image: ImageReference::Inline { image_url },
++                ..
++            },
++        ] = content.as_slice()
++        else {
++            panic!("expected image");
++        };
++        image_url.clone()
++    }
++
++    let mut state = 1u32;
++    let photo = ImageBuffer::from_fn(1536, 2048, |x, y| {
++        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++        let noise = (state >> 28) as u8;
++        Rgba([
++            (x / 8) as u8 + noise,
++            (y / 10) as u8 + noise,
++            90 + noise,
++            255,
++        ])
++    });
++    let mut png = Cursor::new(Vec::new());
++    DynamicImage::ImageRgba8(photo)
++        .write_to(&mut png, ImageFormat::Png)
++        .expect("encode PNG");
++    let png = data_url_from_bytes("image/png", png.get_ref());
++
++    let original = prepare(
++        &png,
++        ImageDetail::Original,
++        ImagePreparationMode::DetailBased,
++    )
++    .await;
++    let high = prepare(&png, ImageDetail::High, ImagePreparationMode::DetailBased).await;
++    let unified = prepare(&png, ImageDetail::High, ImagePreparationMode::UnifiedBudget).await;
++    for prepared in [&original, &high, &unified] {
++        assert!(prepared.starts_with("data:image/jpeg;base64,"));
++        assert!(prepared.len() <= png.len() / 2);
++    }
++    assert_eq!(decoded_image(&original).1.dimensions(), (1536, 2048));
++    assert_ne!(decoded_image(&high).1.dimensions(), (1536, 2048));
++
++    // Resuming must send exactly what an earlier request already sent and cached.
++    for (recorded, detail) in [
++        (&png, ImageDetail::Original),
++        (&original, ImageDetail::Original),
++        (&high, ImageDetail::High),
++    ] {
++        let replayed = prepare(recorded, detail, ImagePreparationMode::Replay).await;
++        assert_eq!(&replayed, recorded);
++    }
++}
+diff --git a/codex-rs/core/src/session/mod.rs b/codex-rs/core/src/session/mod.rs
+index edf9a86..9b2db0c 100644
+--- a/codex-rs/core/src/session/mod.rs
++++ b/codex-rs/core/src/session/mod.rs
+@@ -1969,7 +1969,7 @@ impl Session {
+             &self.thread_id.to_string(),
+             turn_context.config.ephemeral,
+             &mut prepared_history,
+-            ImagePreparationMode::DetailBased,
++            ImagePreparationMode::Replay,
+             ImageResizeNoticeMode::Disabled,
+             &InlineAttachmentStore,
+         ))
+diff --git a/codex-rs/utils/image/src/image_tests.rs b/codex-rs/utils/image/src/image_tests.rs
+index 0527de0..6fb32ae 100644
+--- a/codex-rs/utils/image/src/image_tests.rs
++++ b/codex-rs/utils/image/src/image_tests.rs
+@@ -378,3 +378,144 @@ async fn bounds_cache_by_encoded_byte_size() {
+     assert!(cache.get(&key(2)).is_some());
+     assert!(cache.get(&key(3)).is_none());
+ }
++
++/// Photo-like pixels: smooth color with sensor-style noise, which PNG cannot shrink.
++fn photo(width: u32, height: u32) -> ImageBuffer<Rgba<u8>, Vec<u8>> {
++    let mut state = 1u32;
++    ImageBuffer::from_fn(width, height, |x, y| {
++        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
++        let noise = (state >> 28) as u8;
++        Rgba([
++            (x * 200 / width) as u8 + noise,
++            (y * 200 / height) as u8 + noise,
++            90 + noise,
++            255,
++        ])
++    })
++}
++
++fn encoded(bytes: Vec<u8>, mime: &str, width: u32, height: u32) -> EncodedImage {
++    EncodedImage {
++        bytes: bytes.into(),
++        mime: mime.to_string(),
++        source_width: width,
++        source_height: height,
++        width,
++        height,
++    }
++}
++
++#[test]
++fn opaque_lossless_photos_become_jpeg_with_the_same_pixels_and_profile() {
++    let image = photo(640, 480);
++    for (format, mime) in [
++        (ImageFormat::Png, "image/png"),
++        (ImageFormat::WebP, "image/webp"),
++    ] {
++        let source = encoded(image_bytes(&image, format), mime, 640, 480);
++        let result = prefer_smaller_jpeg(source.clone(), 95);
++
++        assert_eq!(result.mime, "image/jpeg");
++        assert!(result.bytes.len() <= source.bytes.len() / 2);
++        let decoded = image::load_from_memory(&result.bytes).expect("decode JPEG");
++        assert_eq!(decoded.dimensions(), (640, 480));
++        let difference = decoded
++            .to_rgb8()
++            .as_raw()
++            .iter()
++            .zip(DynamicImage::ImageRgba8(image.clone()).to_rgb8().as_raw())
++            .map(|(left, right)| u64::from(left.abs_diff(*right)))
++            .sum::<u64>();
++        assert!(difference / (640 * 480 * 3) < 5);
++    }
++
++    let mut bytes = Vec::new();
++    let mut encoder = PngEncoder::new(&mut bytes);
++    encoder
++        .set_icc_profile(TEST_RGB_ICC_PROFILE.to_vec())
++        .expect("set PNG ICC profile");
++    encoder
++        .write_image(image.as_raw(), 640, 480, ColorType::Rgba8.into())
++        .expect("encode PNG");
++    let result = prefer_smaller_jpeg(encoded(bytes, "image/png", 640, 480), 85);
++    let mut decoder = ImageReader::with_format(Cursor::new(&result.bytes), ImageFormat::Jpeg)
++        .into_decoder()
++        .expect("read JPEG");
++    assert_eq!(
++        decoder.icc_profile().expect("read ICC profile"),
++        Some(TEST_RGB_ICC_PROFILE.to_vec())
++    );
++}
++
++#[test]
++fn images_that_jpeg_would_harm_or_not_shrink_stay_unchanged() {
++    let mut transparent = photo(640, 480);
++    transparent.put_pixel(3, 3, Rgba([1, 2, 3, 254]));
++    // Dense one-pixel strokes resemble small text: tiny as PNG and large as JPEG.
++    let text = ImageBuffer::from_fn(4096, 4096, |x, y| {
++        let ink = (x * 7 + y * 13) % 11 < 4 && y % 16 < 11;
++        let value = if ink { 0 } else { 255 };
++        Rgba([value, value, value, 255])
++    });
++    let photo_image = photo(640, 480);
++    for (name, bytes) in [
++        ("transparent", image_bytes(&transparent, ImageFormat::Png)),
++        ("text", image_bytes(&text, ImageFormat::Png)),
++        ("small", image_bytes(&photo(80, 80), ImageFormat::Png)),
++        ("jpeg", image_bytes(&photo_image, ImageFormat::Jpeg)),
++        (
++            "rotated",
++            image_bytes_with_metadata(&photo_image, ImageFormat::Png, TEST_RGB_ICC_PROFILE),
++        ),
++        ("damaged", {
++            let mut bytes = image_bytes(&photo_image, ImageFormat::Png);
++            bytes.truncate(bytes.len() / 2);
++            bytes
++        }),
++    ] {
++        if name != "small" && name != "jpeg" {
++            assert!(
++                bytes.len() >= MIN_JPEG_SOURCE_BYTES,
++                "{name}: {}",
++                bytes.len()
++            );
++        }
++        let result = prefer_smaller_jpeg(encoded(bytes.clone(), "source", 1, 1), 95);
++        assert_eq!(
++            (result.mime.as_str(), &result.bytes[..]),
++            ("source", &bytes[..]),
++            "{name}"
++        );
++    }
++}
++
++#[test]
++fn only_still_lossless_webp_is_recognized() {
++    fn webp(chunks: &[(&[u8; 4], usize)]) -> Vec<u8> {
++        let mut bytes = b"RIFF\0\0\0\0WEBP".to_vec();
++        for (name, size) in chunks {
++            bytes.extend_from_slice(*name);
++            bytes.extend_from_slice(&(*size as u32).to_le_bytes());
++            bytes.resize(bytes.len() + size + size % 2, 0);
++        }
++        bytes
++    }
++    assert!(is_still_lossless_webp(&webp(&[(b"VP8L", 5)])));
++    assert!(is_still_lossless_webp(&webp(&[
++        (b"VP8X", 10),
++        (b"ICCP", 3),
++        (b"VP8L", 5)
++    ])));
++    assert!(!is_still_lossless_webp(&webp(&[(b"VP8 ", 5)])));
++    assert!(!is_still_lossless_webp(&webp(&[
++        (b"VP8X", 10),
++        (b"ALPH", 3),
++        (b"VP8 ", 5)
++    ])));
++    assert!(!is_still_lossless_webp(&webp(&[
++        (b"VP8X", 10),
++        (b"ANIM", 6),
++        (b"ANMF", 40)
++    ])));
++    assert!(!is_still_lossless_webp(b"RIFF"));
++}
+diff --git a/codex-rs/utils/image/src/lib.rs b/codex-rs/utils/image/src/lib.rs
+index 58b5050..1306093 100644
+--- a/codex-rs/utils/image/src/lib.rs
++++ b/codex-rs/utils/image/src/lib.rs
+@@ -19,6 +19,7 @@ use image::codecs::jpeg::JpegEncoder;
+ use image::codecs::png::PngEncoder;
+ use image::codecs::webp::WebPEncoder;
+ use image::imageops::FilterType;
++use image::metadata::Orientation;
+ 
+ const DATA_URL_PREFIX: &str = "data:";
+ pub const PROMPT_IMAGE_PATCH_SIZE: u32 = 32;
+@@ -29,6 +30,9 @@ pub const MAX_DIMENSION: u32 = 2048;
+ /// This is a high sanity guard against pathological inputs, not a protocol
+ /// requirement or target upload size.
+ pub const MAX_PROMPT_IMAGE_INPUT_BYTES: usize = 1024 * 1024 * 1024;
++/// Lossless images below this size are not worth a lossy re-encode.
++const MIN_JPEG_SOURCE_BYTES: usize = 128 * 1024;
++const JPEG_QUALITY: u8 = 85;
+ const MAX_IMAGE_CACHE_BYTES: usize = 64 * 1024 * 1024;
+ 
+ pub mod error;
+@@ -120,6 +124,20 @@ pub fn load_for_prompt_bytes(
+     Ok(image)
+ }
+ 
++fn image_metadata(decoder: &mut impl ImageDecoder) -> ImageMetadata {
++    ImageMetadata {
++        // Only RGB profiles are safe across every re-encoding path. For example, JPEG decoding
++        // can convert CMYK/YCCK pixels to RGB while retaining the source profile; copying it
++        // would mislabel the output. Bytes 16..20 are the ICC data color space signature.
++        icc_profile: decoder
++            .icc_profile()
++            .ok()
++            .flatten()
++            .filter(|profile| profile.get(16..20) == Some(b"RGB ")),
++        exif: decoder.exif_metadata().ok().flatten(),
++    }
++}
++
+ fn load_for_prompt_bytes_uncached(
+     path: &Path,
+     file_bytes: Vec<u8>,
+@@ -143,17 +161,7 @@ fn load_for_prompt_bytes_uncached(
+         // Preserve the metadata most important for rendering prompt images faithfully: the color
+         // profile and EXIF data, including orientation. Other format-specific metadata is
+         // intentionally not copied.
+-        let metadata = ImageMetadata {
+-            // Only RGB profiles are safe across every re-encoding path. For example, JPEG decoding
+-            // can convert CMYK/YCCK pixels to RGB while retaining the source profile; copying it
+-            // would mislabel the output. Bytes 16..20 are the ICC data color space signature.
+-            icc_profile: decoder
+-                .icc_profile()
+-                .ok()
+-                .flatten()
+-                .filter(|profile| profile.get(16..20) == Some(b"RGB ")),
+-            exif: decoder.exif_metadata().ok().flatten(),
+-        };
++        let metadata = image_metadata(&mut decoder);
+         let dynamic = DynamicImage::from_decoder(decoder)
+             .map_err(|source| ImageProcessingError::decode_error(&path_buf, source))?;
+ 
+@@ -182,7 +190,8 @@ fn load_for_prompt_bytes_uncached(
+             let target_format = format
+                 .filter(|format| can_preserve_source_bytes(*format))
+                 .unwrap_or(ImageFormat::Png);
+-            let (bytes, output_format) = encode_image(&resized, target_format, metadata)?;
++            let (bytes, output_format) =
++                encode_image(&resized, target_format, metadata, JPEG_QUALITY)?;
+             let mime = format_to_mime(output_format);
+             EncodedImage {
+                 bytes: bytes.into(),
+@@ -204,7 +213,8 @@ fn load_for_prompt_bytes_uncached(
+                     height,
+                 }
+             } else {
+-                let (bytes, output_format) = encode_image(&dynamic, ImageFormat::Png, metadata)?;
++                let (bytes, output_format) =
++                    encode_image(&dynamic, ImageFormat::Png, metadata, JPEG_QUALITY)?;
+                 let mime = format_to_mime(output_format);
+                 EncodedImage {
+                     bytes: bytes.into(),
+@@ -221,6 +231,67 @@ fn load_for_prompt_bytes_uncached(
+     })()
+ }
+ 
++/// Re-encodes an opaque lossless image as JPEG when that at least halves its size.
++///
++/// Pixel dimensions never change. Text-like images usually stay lossless because JPEG does not
++/// shrink them enough. Anything that cannot be converted faithfully is returned unchanged.
++pub fn prefer_smaller_jpeg(image: EncodedImage, quality: u8) -> EncodedImage {
++    match smaller_jpeg(&image, quality) {
++        Some(bytes) => EncodedImage {
++            bytes: bytes.into(),
++            mime: format_to_mime(ImageFormat::Jpeg),
++            ..image
++        },
++        None => image,
++    }
++}
++
++fn smaller_jpeg(image: &EncodedImage, quality: u8) -> Option<Vec<u8>> {
++    if image.bytes.len() < MIN_JPEG_SOURCE_BYTES {
++        return None;
++    }
++    let format = image::guess_format(&image.bytes).ok()?;
++    if format != ImageFormat::Png
++        && !(format == ImageFormat::WebP && is_still_lossless_webp(&image.bytes))
++    {
++        return None;
++    }
++    let mut decoder = ImageReader::with_format(Cursor::new(&image.bytes), format)
++        .into_decoder()
++        .ok()?;
++    // Viewers honor JPEG orientation more widely than PNG or WebP orientation.
++    if decoder.orientation().ok()? != Orientation::NoTransforms {
++        return None;
++    }
++    let metadata = image_metadata(&mut decoder);
++    let pixels = DynamicImage::from_decoder(decoder).ok()?;
++    if pixels.color().has_alpha() && pixels.to_rgba8().pixels().any(|pixel| pixel[3] != u8::MAX) {
++        return None;
++    }
++    let pixels = DynamicImage::ImageRgb8(pixels.into_rgb8());
++    let (jpeg, _) = encode_image(&pixels, ImageFormat::Jpeg, metadata, quality).ok()?;
++    (jpeg.len() <= image.bytes.len() / 2).then_some(jpeg)
++}
++
++/// Animated files keep their frames inside `ANMF` chunks and are therefore not matched.
++fn is_still_lossless_webp(bytes: &[u8]) -> bool {
++    let mut chunks = bytes.get(12..).unwrap_or_default();
++    while let Some((header, rest)) = chunks.split_at_checked(8) {
++        if header.starts_with(b"VP8L") {
++            return true;
++        }
++        let size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
++        let Some(next) = size
++            .checked_add(size % 2)
++            .and_then(|padded| rest.get(padded..))
++        else {
++            return false;
++        };
++        chunks = next;
++    }
++    false
++}
++
+ fn cache_image(cache: &ImageCache, key: ImageCacheKey, image: EncodedImage, byte_capacity: usize) {
+     if image.bytes.len() > byte_capacity {
+         return;
+@@ -364,6 +435,7 @@ fn encode_image(
+     image: &DynamicImage,
+     preferred_format: ImageFormat,
+     metadata: ImageMetadata,
++    jpeg_quality: u8,
+ ) -> Result<(Vec<u8>, ImageFormat), ImageProcessingError> {
+     let target_format = match preferred_format {
+         ImageFormat::Jpeg => ImageFormat::Jpeg,
+@@ -392,7 +464,7 @@ fn encode_image(
+                 })?;
+         }
+         ImageFormat::Jpeg => {
+-            let mut encoder = JpegEncoder::new_with_quality(&mut buffer, 85);
++            let mut encoder = JpegEncoder::new_with_quality(&mut buffer, jpeg_quality);
+             apply_image_metadata(&mut encoder, icc_profile, exif, target_format)?;
+             encoder
+                 .encode_image(image)

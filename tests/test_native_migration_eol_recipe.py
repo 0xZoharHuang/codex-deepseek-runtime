@@ -48,6 +48,7 @@ def test_shared_eol_source_promotion_preserves_exact_068_recipe_and_assets():
         "windows-plugin-git-atomic-complete-0164.patch",
         "windows-session-powershell-0164.patch",
         "direct-platform-0164.patch",
+        "history-images-0164.patch",
     ]
     for target in build.PLATFORM_ASSETS:
         known = {row["path"]: row["after_sha256"]

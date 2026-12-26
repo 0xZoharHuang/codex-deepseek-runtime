@@ -886,3 +886,24 @@ def test_direct_platform_rejects_missing_target(tmp_path, monkeypatch, target):
     recipe_copy(tmp_path, monkeypatch, remove_target)
     with pytest.raises(ValueError, match='Invalid native overlay target coverage'):
         build.runtime_recipe()
+
+
+def test_history_image_overlay_preserves_p43_and_changes_every_target_identically():
+    archived = ROOT / 'native/runtime-overlays-pre-history-images-p43.json'
+    assert build.sha(archived) == 'c8705eee9fb35d7abba690b087ca487f6995f0336ee435ab10e94796d03d1cf3'
+    previous = json.loads(archived.read_bytes())
+    current = recipe_prefix_through(build.runtime_recipe(), 'history-images-0164.patch')
+    assert {**current, 'overlays': current['overlays'][:-1]} == previous
+    leaf = current['overlays'][-1]
+    patch = ROOT / 'native' / leaf['file']
+    assert leaf['sha256'] == build.sha(patch)
+    assert set(leaf['changes_by_target']) == set(TARGETS)
+    changes = leaf['changes_by_target'][TARGETS[0]]
+    assert {line[6:] for line in patch.read_text().splitlines() if line.startswith('+++ b/')} == {
+        row['path'] for row in changes}
+    for target in TARGETS:
+        assert leaf['changes_by_target'][target] == changes
+        before = build.overlay_source_hashes(target, previous)
+        for row in changes:
+            assert row['before_sha256'] == before.get(row['path'], row['before_sha256'])
+        assert build.native_recipe_identity(target, current) != build.native_recipe_identity(target, previous)

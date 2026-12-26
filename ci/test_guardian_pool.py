@@ -288,8 +288,8 @@ def test_suite_entry_uses_verified_producer_and_rejects_execution_or_identity_dr
 
 
 def capacity_success_log():
-    return ("running 67 tests\n" + "".join("test " + name + " ... ok\n" for name in pool.CAPACITY_TESTS)
-            + "test result: ok. 67 passed; 0 failed; 0 ignored; 0 measured; 3200 filtered out; finished in 0.01s\n")
+    return ("running 71 tests\n" + "".join("test " + name + " ... ok\n" for name in pool.CAPACITY_TESTS)
+            + "test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 3200 filtered out; finished in 0.01s\n")
 
 
 @pytest.mark.parametrize("bad", [None, "missing", "replacement", "duplicate", "ignored",
@@ -344,12 +344,12 @@ def test_capacity_suite_requires_all_named_new_and_existing_native_mechanisms(ba
     elif bad == "extra-test": log += "test compact::tests::request_capacity_unreviewed ... ok\n"
     if bad is None:
         result = pool.test_result(log, "capacity-core")
-        assert result["executed"] == 67 and result["failed"] == result["ignored"] == 0
+        assert result["executed"] == 71 and result["failed"] == result["ignored"] == 0
         assert result["tests"] == list(pool.CAPACITY_TESTS)
         assert len(pool.CAPACITY_NEW_TESTS) == 8 and len(pool.CAPACITY_PAIR_TESTS) == 6
         assert len(pool.CAPACITY_FRESH_TESTS) == 11
         assert len(pool.CAPACITY_LEGACY_TESTS) == 8
-        assert len(set(pool.CAPACITY_TESTS)) == 67
+        assert len(set(pool.CAPACITY_TESTS)) == 71
         assert set(pool.CAPACITY_LEGACY_TESTS).isdisjoint(
             pool.CAPACITY_NEW_TESTS + pool.CAPACITY_FRESH_TESTS + pool.CAPACITY_PAIR_TESTS)
         assert set(pool.CAPACITY_NEW_TESTS).isdisjoint(pool.CAPACITY_PAIR_TESTS)
@@ -423,7 +423,7 @@ def test_capacity_show_output_preserves_stdout_and_strict_native_case_gate(bad):
     elif bad == "skip-in-success-output": captured += "Skipping test because network is disabled\n"
     elif bad == "duplicate-in-success-output": captured += "test " + first + " ... ok\n"
     if bad is None:
-        assert pool.test_result(log + captured, "capacity-core")["executed"] == 67
+        assert pool.test_result(log + captured, "capacity-core")["executed"] == 71
     else:
         with pytest.raises(ValueError): pool.test_result(log + captured, "capacity-core")
 
@@ -503,5 +503,6 @@ def test_capacity_exact67_preserves_previous64_and_actual_reset_continuation_cas
     )
     assert len(reviewed) == len(set(reviewed)) == 3
     assert pool.CAPACITY_RESET_CONTINUATION_TESTS == reviewed
-    assert pool.CAPACITY_TESTS[64:] == reviewed
+    assert pool.CAPACITY_TESTS[64:67] == reviewed
+    assert pool.CAPACITY_TESTS[67:] == pool.HISTORY_IMAGE_TESTS
     assert set(previous).isdisjoint(reviewed)
