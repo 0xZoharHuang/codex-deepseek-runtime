@@ -35,3 +35,10 @@ codex-deepseek runtime requests 200   # 最近 200 次，上限 1000
 ## 验证
 
 macOS Apple Silicon 完成离线回归，3921 项通过、84 项跳过。真实模型对比中，54 KB 的无图请求从开始外发到收到响应头约 3.7 秒；同一会话加入三张噪声图后请求为 17.3 MB，这一段约 158.7 秒，网关收取和准备共约 0.1 秒。后者受当时网络上传速度影响，只用来说明记录能区分慢在哪里。
+
+安装源码 identity 为 `b21631803354ac761ae9`。以下托管验收在提交 `2ade056` 上完成，之后只补充本页。
+
+- macOS Apple Silicon 与 Linux x86_64：[托管环境](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51978864381)完成安装、各 22 项原生检查和离线回归。macOS 通过 3913 项、跳过 70 项，Linux 通过 3914 项、跳过 69 项。macOS 前两次因托管机器不足未能开始，第三次运行通过。
+- Windows x86_64：[托管环境](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/51978855475)完成安装和 731 项回归，包括耗时记录测试。
+
+Windows 与 Linux 没有进行真实模型对话。
