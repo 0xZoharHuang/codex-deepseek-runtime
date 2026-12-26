@@ -1,5 +1,6 @@
 """Transport invariants: local authorization, no retries, terminal errors and cancellation."""
 
+import json
 import asyncio
 
 import aiohttp
@@ -95,7 +96,6 @@ async def test_native_disconnect_closes_inflight_upstream(fake_upstream, tmp_pat
 @pytest.mark.parametrize('stream',[False,True])
 @pytest.mark.parametrize('fault',['earlier-final','final-with-tool','nonfinite','tool-before-terminal'])
 async def test_structured_faults_never_publish_native_message_completion(fake_upstream,tmp_path,stream,fault):
-    import json
     def message(text,identity,**kw):return dict(type='message',id=identity,role='assistant',content=[{'type':'output_text','text':text}],**kw)
     bad=message('{"value":1e999}' if fault=='nonfinite' else 'INVALID','bad',phase='final_answer')
     output=[bad]
@@ -150,6 +150,9 @@ async def test_invalid_credential_types_finish_receipt_without_transport(tmp_pat
             raise AssertionError("Invalid credentials must never reach transport")
     class Request:
         headers = {"Authorization": "Bearer LOCAL"}
+        async def read(self):
+            return json.dumps(await self.json()).encode()
+
         async def json(self):
             return {"model": MODEL, "input": "Synthetic input never sent", "stream": stream}
     store = Store(tmp_path / "state.sqlite")
@@ -160,7 +163,7 @@ async def test_invalid_credential_types_finish_receipt_without_transport(tmp_pat
         gateway.client = NoTransport()
         response = await gateway.responses(Request())
         assert response.status == 502
-        import json
+
         assert json.loads(response.text)["error"]["message"] == "No usable provider credential"
         assert "synthetic-credential-material" not in response.text
         rows = store.db.execute("SELECT started,finished,status,detail FROM receipts").fetchall()
@@ -182,6 +185,9 @@ async def test_valid_captured_string_still_redacts_failure_without_native(tmp_pa
             raise OSError("Synthetic transport failure contains " + key)
     class Request:
         headers = {"Authorization": "Bearer LOCAL"}
+        async def read(self):
+            return json.dumps(await self.json()).encode()
+
         async def json(self):
             return {"model": MODEL, "input": "Synthetic input never sent"}
     store = Store(tmp_path / "state.sqlite")
@@ -201,7 +207,6 @@ async def test_valid_captured_string_still_redacts_failure_without_native(tmp_pa
 @pytest.mark.parametrize('stream', [False, True])
 @pytest.mark.parametrize('fault', ['annotations', 'reasoning-summary'])
 async def test_malformed_output_shape_fails_after_partial_stream(fake_upstream, tmp_path, stream, fault):
-    import json
     bad = ({'id': 'm', 'type': 'message', 'role': 'assistant', 'content': [
         {'type': 'output_text', 'text': 'partial fixture', 'annotations': {}}]}
         if fault == 'annotations' else {'id': 'rs', 'type': 'reasoning', 'content': [

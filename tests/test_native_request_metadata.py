@@ -75,6 +75,8 @@ class Transport:
  def post(self,*args,**kwargs):self.sent.append(copy.deepcopy(kwargs["json"]));return Reply(self.values.pop(0),header_only=self.header_only)
 class Request:
  def __init__(self,body,headers=None):self.body=body;self.headers={"Authorization":"Bearer LOCAL",**(headers or {})}
+ async def read(self):
+  return json.dumps(await self.json()).encode()
  async def json(self):return copy.deepcopy(self.body)
 def terminal(rid="gen-native-purpose",**extra):
  return {"id":rid,"status":"completed","model":UPSTREAM_MODEL,"output":[{"type":"message","id":"msg-"+rid,"role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok"}]}],**extra}

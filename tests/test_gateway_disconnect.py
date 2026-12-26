@@ -160,6 +160,9 @@ async def test_real_client_close_then_server_write_records_delivery_loss(
 class Request:
     headers = {"Authorization": "Bearer LOCAL"}
 
+    async def read(self):
+        return json.dumps(await self.json()).encode()
+
     async def json(self):
         return {"model": MODEL, "stream": True}
 

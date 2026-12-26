@@ -28,11 +28,13 @@ codex-deepseek --platform deepseek-v4-pro app-server
 
 | 平台 | 源码 tag（对应平台 Release 开放后使用） | 原生构建 |
 | --- | --- | --- |
-| Windows x86_64 | `v0.8.2` | P43 |
-| Linux x86_64 GNU | `v0.8.2` | P43，Ubuntu 24.04 / WSL |
-| macOS Apple Silicon | `v0.8.2` | P43 |
+| Windows x86_64 | `v0.8.3` | P43 |
+| Linux x86_64 GNU | `v0.8.3` | P43，Ubuntu 24.04 / WSL |
+| macOS Apple Silicon | `v0.8.3` | P43 |
 
 ## 历史版本
+
+v0.8.3 记录每次模型请求的大小和各阶段耗时，用 `runtime requests` 查看，三平台继续使用 v0.8.0 已发布的原生归档。[v0.8.3 说明](reports/releases/0.8.3/README.md)
 
 v0.8.2 修复请求记录增多后越用越慢的问题，三平台继续使用 v0.8.0 已发布的原生归档。[v0.8.2 说明](reports/releases/0.8.2/README.md)
 
@@ -133,7 +135,7 @@ Linux 的既有实际宿主包括 Ubuntu 24.04 GNU / WSL、普通 Linux UID。�
 在终端执行：
 
 ```sh
-git clone --branch v0.8.2 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.8.3 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 cd codex-deepseek
 python3 --version
 python3 install.py
@@ -151,7 +153,7 @@ codex-deepseek
 使用同样的源码和安装器。先确保 Python 能创建 venv，并已安装 OpenSSL 3 与 libcap 的运行库。桌面登录会话如需系统存储 key，还需要提供 `secret-tool` 的 `libsecret-tools` 和已解锁的 Secret Service。
 
 ```sh
-git clone --branch v0.8.2 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.8.3 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 cd codex-deepseek
 python3 --version
 python3 install.py
@@ -169,7 +171,7 @@ codex-deepseek
 以下 `python` 应指向自行安装的**原生 Windows Python**；它和 WSL 中的 Linux 安装是两套环境。优先在正常交互式 Windows 登录中设置凭据。
 
 ```powershell
-git clone --branch v0.8.2 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
+git clone --branch v0.8.3 --depth 1 https://github.com/0xZoharHuang/codex-deepseek-runtime.git codex-deepseek
 Set-Location codex-deepseek
 python --version
 python install.py
@@ -188,9 +190,9 @@ Windows 安装升级会同步更新已有且校验为本项目管理的 `cds.exe
 
 ### 下载受限或并行验证版本
 
-检出 v0.8.2 后，下载该 tag 的平台清单所指定的原生归档。手工传入清单时，目标平台和原生构建配方仍须匹配当前源码，归档须匹配清单中的 SHA-256。
+检出 v0.8.3 后，下载该 tag 的平台清单所指定的原生归档。手工传入清单时，目标平台和原生构建配方仍须匹配当前源码，归档须匹配清单中的 SHA-256。
 
-| 平台 | v0.8.2 内的清单 | 本地应提供的归档 |
+| 平台 | v0.8.3 内的清单 | 本地应提供的归档 |
 | --- | --- | --- |
 | Windows x86_64 | [Windows 清单](native/runtime-x86_64-pc-windows-msvc.json) | [P43 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.8.0/codex-deepseek-native-0.8.0-x86_64-pc-windows-msvc.tar.gz) |
 | Linux x86_64 GNU | [Linux 清单](native/runtime-x86_64-unknown-linux-gnu.json) | [P43 原生归档](https://github.com/0xZoharHuang/codex-deepseek-runtime/releases/download/v0.8.0/codex-deepseek-native-0.8.0-x86_64-unknown-linux-gnu.tar.gz) |
@@ -200,7 +202,7 @@ Windows 安装升级会同步更新已有且校验为本项目管理的 `cds.exe
 python install.py --native-archive "C:\verified\codex-deepseek-native-0.8.0-x86_64-pc-windows-msvc.tar.gz"
 ```
 
-Linux 和 macOS 同样从 v0.8.2 源码运行 `python3 install.py --native-archive <本平台归档>`。使用 `--wheelhouse <目录>` 时，安装器仍会检查 Python 依赖的固定散列。
+Linux 和 macOS 同样从 v0.8.3 源码运行 `python3 install.py --native-archive <本平台归档>`。使用 `--wheelhouse <目录>` 时，安装器仍会检查 Python 依赖的固定散列。
 
 `--root <新安装目录> --no-activate` 保留当前命令入口，但仍会初始化新目录中的 `codex-home`。并行验证应使用此前不存在的新 root 和独立 home。直接运行不可变入口时，要显式设置相应 `CODEX_DEEPSEEK_HOME`；Windows 也可使用交付时已绑定 home 的绝对入口。不要假定通用入口会覆盖继承的 home 设置。
 

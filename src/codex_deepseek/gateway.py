@@ -24,6 +24,7 @@ from .protocol import Events, MODEL, PROVIDER, SERIAL_PROVIDER, STRUCTURED_PROVI
 
 from .state import Store
 from .request_metadata import native_request_metadata
+from .request_timing import RequestTiming
 from .opaque_replay import (ROUTE_PREFIXES, ReplayIdentity, ensure_replay_identity,
                             has_legacy_history, opaque_items, require_route, verified_history)
 from . import official, thread_routes, upstream_model
@@ -692,7 +693,10 @@ class Gateway:
         if not self.authorized(request):
             return error_response("Unauthorized", 401)
         key = credential_error = opaque_error = None
+        timing = RequestTiming()
         try:
+            timing.size("request_bytes", len(await request.read()))
+            timing.mark("received_ms")
             body = await request.json()
             if not isinstance(body, dict):
                 raise ProtocolError("Responses request must be an object")
@@ -734,19 +738,23 @@ class Gateway:
             return error_response(str(exc))
         if opaque_error is not None:
             self.store.finish(receipt, 'adapter_error', detail=opaque_error)
+            timing.save(self.store, receipt)
             return error_response(opaque_error)
         monitor_primary = self.ordinary_fallback_provider is not None and primary_ordinary and kind == 'turn'
-        result = await self._respond(
-            request, body, native_request, payload, registry, transport_policy, structured,
-            receipt=receipt, request_key=key, credential_error=credential_error,
-            monitor_primary=monitor_primary, thread=context if kind == 'turn' else None)
+        try:
+            result = await self._respond(
+                request, body, native_request, payload, registry, transport_policy, structured,
+                receipt=receipt, request_key=key, credential_error=credential_error,
+                monitor_primary=monitor_primary, thread=context if kind == 'turn' else None, timing=timing)
+        finally:
+            timing.save(self.store, receipt)
         if monitor_primary and self.store.db.execute(
                 "SELECT status FROM receipts WHERE id=?", (receipt,)).fetchone() == ('completed',):
             self.breaker.success()
         return result
 
     async def _respond(self, request, body, native_request, payload, registry, transport_policy, structured,
-                       *, receipt, request_key, credential_error, monitor_primary, thread):
+                       *, receipt, request_key, credential_error, monitor_primary, thread, timing):
         """One upstream request; never retried on another provider."""
         trace = None
         response = None
@@ -858,11 +866,14 @@ class Gateway:
                 if image_refs:
                     await prepared_images.mark_upstream_started(receipt);image_started=True
                     self.images.record(receipt,consumption_status='unknown')
+                timing.size('upstream_bytes',len(prepared_images.body))
                 upstream_context=self.client.request_raw('POST',UPSTREAM,body=prepared_images.body,content_type='application/json',api_key=captured_key,policy=transport_policy)
             else:
                 upstream_context=self.client.post(self.upstream,json=payload,policy=transport_policy,allow_redirects=False,
                     headers={'Authorization':'Bearer '+captured_key,'Content-Type':'application/json','X-Title':'Codex DeepSeek Runtime'})
+            timing.mark('sending_ms')
             async with upstream_context as upstream:
+                timing.mark('headers_ms')
                 status = upstream.status
                 if image_refs:
                     candidate = upstream.headers.get('X-Generation-Id')
@@ -939,6 +950,7 @@ class Gateway:
                 opaque_terminal = False
                 last_write = time.monotonic()
                 async for original in sse_events(upstream.content):
+                    timing.mark('first_event_ms')
                     if opaque_terminal:
                         raise ProtocolError('Provider sent an event after opaque response completion')
                     if not isinstance(original, dict):

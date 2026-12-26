@@ -312,8 +312,8 @@ async def run(arguments: list[str]) -> int:
     runtime_home = isolated_path(Path(os.environ.get("CODEX_DEEPSEEK_HOME", str(root / "codex-home"))))
     official.check_home(runtime_home, platform_model)
     if (platform_model and arguments[:1] == ["runtime"]
-            and arguments[1:] not in (["doctor"], ["status"]) and arguments[1:2] != ["replay"]):
-        raise ValueError("Use runtime status, doctor or replay migrate with a DeepSeek Platform home")
+            and arguments[1:] not in (["doctor"], ["status"]) and arguments[1:2] not in (["replay"], ["requests"])):
+        raise ValueError("Use runtime status, doctor, requests or replay migrate with a DeepSeek Platform home")
     if arguments==['status']:arguments=['runtime','status']
     if arguments[:2]==['runtime','provider']:
         from .provider_config import command
@@ -322,6 +322,10 @@ async def run(arguments: list[str]) -> int:
         # Local pin bookkeeping only: no Store owner, native or provider startup.
         from .thread_routes import command as thread_command
         return await asyncio.to_thread(thread_command, runtime_home, arguments[2:])
+    if arguments[:2] == ['runtime', 'requests']:
+        # Read-only view of saved receipts: no Store owner, native or provider startup.
+        from .request_timing import command as requests_command
+        return await asyncio.to_thread(requests_command, runtime_home, arguments[2:])
     if arguments[:2] == ['runtime', 'replay']:
         from .replay_migration import command as replay_command
         return await asyncio.to_thread(replay_command, runtime_home, arguments[2:])
@@ -333,7 +337,7 @@ async def run(arguments: list[str]) -> int:
     if is_image_command and not is_format_command and arguments[2:] not in ([],['--all-unpinned']):raise RuntimeError('Unknown image maintenance arguments')
     if is_image_command and not is_format_command and arguments[2:] and arguments[1]!='image-cleanup':raise RuntimeError('--all-unpinned is only for image-cleanup')
     if arguments[:1]==['runtime'] and not is_image_command and arguments[1:] not in (['status'],['doctor']):
-        raise RuntimeError('Runtime management commands: runtime status, runtime doctor, runtime setup-key, runtime provider status/set, runtime image-budget, runtime image-cache-format --to 2|3. Native doctor remains available as doctor.')
+        raise RuntimeError('Runtime management commands: runtime status, runtime doctor, runtime setup-key, runtime provider status/set, runtime requests, runtime image-budget, runtime image-cache-format --to 2|3. Native doctor remains available as doctor.')
     if is_image_command:
         from .image_provider import maintenance_command,load_image_config
         state_root=runtime_home/'provider-state'

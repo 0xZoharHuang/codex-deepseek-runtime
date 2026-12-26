@@ -315,6 +315,9 @@ async def test_gateway_real_error_receipts_persist_only_aggregate_without_http_s
         parse_image_config(policy_value(wire_budget_bytes=128)))
     class Request:
         headers = {'Authorization': 'Bearer LOCAL'}
+        async def read(self):
+            return json.dumps(await self.json()).encode()
+
         async def json(self):
             return {'model': MODEL, 'input': 'PRIVATE-TEXT-SENTINEL' * 200}
     try:

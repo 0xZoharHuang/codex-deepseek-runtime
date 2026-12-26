@@ -63,7 +63,7 @@ class Store:
         self.db.execute('INSERT OR IGNORE INTO adapter_metadata VALUES (?,?)',('database_id',str(uuid.uuid4())))
         self.database_id=self.db.execute("SELECT value FROM adapter_metadata WHERE key='database_id'").fetchone()[0]
         columns = {row[1] for row in self.db.execute('PRAGMA table_info(receipts)')}
-        for name in ('provider', 'owner_id', 'context_key', 'network_policy', 'route_reason', 'structured_output_mapping', 'native_request'):
+        for name in ('provider', 'owner_id', 'context_key', 'network_policy', 'route_reason', 'structured_output_mapping', 'native_request', 'timing'):
             if name not in columns:
                 self.db.execute(f'ALTER TABLE receipts ADD COLUMN {name} TEXT')
         # Additive like thread_routes: older releases ignore these and SQLite keeps them current.
@@ -145,6 +145,11 @@ class Store:
             ).rowcount
             if changed != 1:
                 raise RuntimeError('Native request evidence requires the owned running receipt')
+
+    def record_timing(self, key, timing):
+        with self.db:
+            self.db.execute('UPDATE receipts SET timing=? WHERE id=? AND owner_id=?',
+                            (_encode_receipt_metadata(timing), key, self.owner))
 
     def progress(self, key, events):
         self.db.execute('UPDATE receipts SET response_id=? WHERE id=? AND owner_id=?',
