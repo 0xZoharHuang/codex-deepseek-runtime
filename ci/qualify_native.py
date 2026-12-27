@@ -721,7 +721,10 @@ def run_observed(command, *, cwd, env, log, timeout, process_evidence_path=None)
                 except Exception as error:
                     report.setdefault("cleanup_errors", []).append(type(error).__name__)
             deadline = time.monotonic() + 3
-            while time.monotonic() < deadline and any(matches(pid, stamp) for pid, stamp in seen):
+            # An exited child briefly stays a zombie until its new parent reaps it.
+            while time.monotonic() < deadline and any(
+                    matches(pid, stamp) or (identity(pid) is None and psutil.pid_exists(pid))
+                    for pid, stamp in seen):
                 time.sleep(.05)
             report["remaining_after_cleanup"] = [
                 row for (pid, stamp), row in seen.items() if matches(pid, stamp)
