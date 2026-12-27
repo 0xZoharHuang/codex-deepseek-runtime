@@ -50,7 +50,7 @@ index 611f9e3..62b0bf0 100644
          // Preserve accurate context-window accounting while older transports still require an
          // image detail field. Responses Lite removes this compatibility hint before sending.
 diff --git a/codex-rs/core/src/image_preparation_tests.rs b/codex-rs/core/src/image_preparation_tests.rs
-index 72f2a04..310e0a7 100644
+index 72f2a04..a996dba 100644
 --- a/codex-rs/core/src/image_preparation_tests.rs
 +++ b/codex-rs/core/src/image_preparation_tests.rs
 @@ -668,3 +668,87 @@ fn preparation_errors_use_bounded_actionable_placeholders() {
@@ -58,7 +58,7 @@ index 72f2a04..310e0a7 100644
      }
  }
 +
-+#[tokio::test]
++#[tokio::test(flavor = "multi_thread")]
 +async fn new_photos_become_jpeg_while_replayed_history_keeps_its_bytes() {
 +    async fn prepare(image_url: &str, detail: ImageDetail, mode: ImagePreparationMode) -> String {
 +        let mut items = vec![ResponseItem::Message {

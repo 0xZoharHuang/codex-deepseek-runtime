@@ -2131,7 +2131,7 @@
     },
     {
       "file": "history-images-0164.patch",
-      "sha256": "8005703f52ef116a9032ba12bb1aaee730e21a28481ccb283d189ea6e5b285bf",
+      "sha256": "69556744c14b12ca69bfc2e422e0cb6d84594077133e5b536f931977ef9c0584",
       "changes_by_target": {
         "aarch64-apple-darwin": [
           {
@@ -2142,7 +2142,7 @@
           {
             "path": "codex-rs/core/src/image_preparation_tests.rs",
             "before_sha256": "e0d54a2aae9b076de525907cb855e54430fcf938dd9fc8f65877b8b37d28e186",
-            "after_sha256": "0f72a6ab0b627707fae2762148388a1c8d872cfa38b046872584404ad52decba"
+            "after_sha256": "e807d5668fcd5ffba91b32189eec41097355000c1618da21a03f48cd4572102e"
           },
           {
             "path": "codex-rs/core/src/session/mod.rs",
@@ -2169,7 +2169,7 @@
           {
             "path": "codex-rs/core/src/image_preparation_tests.rs",
             "before_sha256": "e0d54a2aae9b076de525907cb855e54430fcf938dd9fc8f65877b8b37d28e186",
-            "after_sha256": "0f72a6ab0b627707fae2762148388a1c8d872cfa38b046872584404ad52decba"
+            "after_sha256": "e807d5668fcd5ffba91b32189eec41097355000c1618da21a03f48cd4572102e"
           },
           {
             "path": "codex-rs/core/src/session/mod.rs",
@@ -2196,7 +2196,7 @@
           {
             "path": "codex-rs/core/src/image_preparation_tests.rs",
             "before_sha256": "e0d54a2aae9b076de525907cb855e54430fcf938dd9fc8f65877b8b37d28e186",
-            "after_sha256": "0f72a6ab0b627707fae2762148388a1c8d872cfa38b046872584404ad52decba"
+            "after_sha256": "e807d5668fcd5ffba91b32189eec41097355000c1618da21a03f48cd4572102e"
           },
           {
             "path": "codex-rs/core/src/session/mod.rs",
