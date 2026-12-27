@@ -35,3 +35,26 @@
 | 数小扣子、认小图形 | 98/120 | 98/120 |
 
 两种格式在相近深色上都常出错，主要是把藏青认成黑色。样本不足以说明 JPEG 更准，只能说没有观察到变差。
+
+真实会话对比，在 macOS 上用 v0.8.3 和本版各建一个会话，加入相同的五张图：三张 1500×1500 照片、一张文字表格、一张带透明区域的图。
+
+| 项目 | v0.8.3 | v0.8.4 |
+| --- | --- | --- |
+| 三张照片合计 | 8.36 MB | 1.26 MB |
+| 表格、透明图 | 原字节 | 原字节 |
+| 整个请求 | 16.55 MB | 7.09 MB |
+| 第一轮、第二轮耗时 | 24.4 秒、25.0 秒 | 18.9 秒、13.1 秒 |
+
+耗时各只有一次，受网络和上游波动影响。两边都正确描述了五张图，并认出哪张是表格。
+
+用本版继续 v0.8.3 建立的会话时，已有的历史逐字节不变，新加入的照片从 3.32 MB 变为 0.69 MB。
+
+## 验收
+
+安装源码 identity 为 `2df2600af7bc7e879bf7`。
+
+- 原生构建与测试：三个平台都从同一份补丁重新构建。[macOS Apple Silicon](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/52037905229) 与 [Linux x86_64](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/52036184738) 构建后通过原生测试，适配层各 3993 项，分别跳过 70 项和 69 项，其余通过。Windows x86_64 在[另一次运行](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/52035920898)中构建。
+- 候选安装：[Windows](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/52047393142) 805 项通过，包括新照片转换、恢复会话不变、透明图不变和 413 恢复；[Linux](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/52047397871) 安装与回归通过。
+- macOS 本机：安装后完整回归 3924 项通过、84 项跳过；真实模型完成新会话、打开本地原图、两个子 agent 和恢复会话。
+
+Windows 的 413 恢复使用调低的上限测试，没有真的发送 96 MB 请求。Windows 与 Linux 没有进行真实模型对话。
