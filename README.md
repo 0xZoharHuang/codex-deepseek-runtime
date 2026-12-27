@@ -34,7 +34,9 @@ codex-deepseek --platform deepseek-v4-pro app-server
 
 ## 历史版本
 
-v0.8.3 记录每次模型请求的大小和各阶段耗时，用 `runtime requests` 查看，三平台继续使用 v0.8.0 已发布的原生归档。[v0.8.3 说明](reports/releases/0.8.3/README.md)
+v0.8.4 让新加入会话的照片以更小的 JPEG 保存，减少每次请求重发的图片体积，三平台使用重新构建的原生归档。[v0.8.4 说明](reports/releases/0.8.4/README.md)
+
+v0.8.3 记录每次模型请求的大小和各阶段耗时，用 `runtime requests` 查看。[v0.8.3 说明](reports/releases/0.8.3/README.md)
 
 v0.8.2 修复请求记录增多后越用越慢的问题，三平台继续使用 v0.8.0 已发布的原生归档。[v0.8.2 说明](reports/releases/0.8.2/README.md)
 
@@ -295,7 +297,7 @@ enabled = false
 
 ## 可选图片传输
 
-这项功能默认关闭。启用后，适配器可将体积较大的请求中的部分图片原字节上传为私有 Files 对象，再把对应 HTTP 请求位置改为 file reference。原生历史仍保留原图，顺序、detail 与其余图片保持原样。
+这项功能默认关闭。启用后，适配器可将体积较大的请求中的部分图片原字节上传为私有 Files 对象，再把对应 HTTP 请求位置改为 file reference。原生历史里的图片不受这项功能影响，顺序、detail 与其余图片保持原样。
 
 ```text
 原生请求（原图历史保留）
