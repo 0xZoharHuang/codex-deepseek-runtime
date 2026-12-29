@@ -60,4 +60,9 @@
 
 ## 验收
 
-原生归档沿用 v0.8.4，没有重新构建。验收记录在三平台测试完成后补充。
+原生归档沿用 v0.8.4，没有重新构建。安装源码 identity 为 `aeb90dd360ad97e3e7bb`。
+
+- macOS 本机：完整回归 4264 项通过、84 项跳过。
+- [Linux 与 macOS 安装后测试](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/52487636799)：各 adapter 4017 项（Linux 跳过 69 项，macOS 跳过 70 项）、native 22 项，无失败。macOS 首次没有分配到机器，重跑后通过。
+- [Windows 候选安装](https://github.com/0xZoharHuang/codex-deepseek-runtime/actions/runs/52487636965)：安装和原生入口通过，这次运行不含回归步骤。
+- 真实模型会话在 identity `8644986c71e0af9d4992` 上完成，之后只改了 README 和本说明，代码相同。Windows 和 Linux 没有做真实模型会话。
