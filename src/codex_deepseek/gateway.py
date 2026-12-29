@@ -44,6 +44,9 @@ SSE_EVENT_MAX_BYTES = 96 * 1024 * 1024
 COMPLETION_BUFFER_MAX_BYTES = 3 * SSE_EVENT_MAX_BYTES
 OPAQUE_REPLAY_MAX_BYTES = 8 * 1024 * 1024
 BUFFERED_PROGRESS_INTERVAL = 30
+# How far to read past an early `unknown` model for the error that caused it.
+UPSTREAM_CAUSE_SECONDS = 3
+UPSTREAM_CAUSE_EVENTS = 16
 BUFFERED_PROGRESS = encode_sse({"type": "response.in_progress"})
 # Exact aliases and endpoint tag/display names verified by the fixed model's
 # OpenRouter catalog. Omitted/null observations remain unknown, not route proof.
@@ -58,6 +61,28 @@ _OBSERVED_PROVIDERS = {
 
 class UpstreamIdentityError(ProtocolError):
     """An upstream identity field failed the pinned-route checks."""
+
+
+async def upstream_cause(stream, observe):
+    """Find the error behind an early `unknown` model without forwarding anything.
+
+    The request has already failed. Reading on is bounded by time and event
+    count, and only the receipt-safe failure identity leaves this function.
+    """
+    try:
+        async with asyncio.timeout(UPSTREAM_CAUSE_SECONDS):
+            for _ in range(UPSTREAM_CAUSE_EVENTS):
+                event = await anext(stream, None)
+                if not isinstance(event, dict):
+                    return None
+                observe(event)
+                if event.get("type") in {"response.failed", "error"}:
+                    return provider_failure_diagnostic(event)
+                if event.get("type") in {"response.completed", "response.incomplete"}:
+                    return None
+    except (aiohttp.ClientError, OSError, ValueError, RuntimeError):
+        pass  # Looking for a cause cannot replace the original rejection.
+    return None
 
 
 def validate_observed_identity(value, requested_provider, *, requested_model=None, failed=False, incomplete=False):
@@ -949,7 +974,8 @@ class Gateway:
                 opaque_start = None
                 opaque_terminal = False
                 last_write = time.monotonic()
-                async for original in sse_events(upstream.content):
+                stream = sse_events(upstream.content)
+                async for original in stream:
                     timing.mark('first_event_ms')
                     if opaque_terminal:
                         raise ProtocolError('Provider sent an event after opaque response completion')
@@ -982,8 +1008,13 @@ class Gateway:
                     if image_refs and kind in {'response.completed','response.failed','response.incomplete'}:
                         await image_terminal(observed, kind.removeprefix("response."), phase=kind)
                     if kind != "error":
-                        check_observed_identity(observed, kind, failed=kind == "response.failed",
-                                                incomplete=kind == "response.incomplete")
+                        try:
+                            check_observed_identity(observed, kind, failed=kind == "response.failed",
+                                                    incomplete=kind == "response.incomplete")
+                        except UpstreamIdentityError:
+                            if kind in {"response.created", "response.in_progress"} and observed.get("model") == "unknown":
+                                failure_detail = await upstream_cause(stream, trace_upstream_event)
+                            raise
                     # A failed response cannot publish structured-message previews
                     # either. Preserve the provider's actual terminal classification.
                     upstream_events = [original] if unsuccessful else structured.events(original)

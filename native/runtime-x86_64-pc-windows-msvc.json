@@ -2,7 +2,7 @@
   "schema": 1,
   "status": "ready",
   "distribution": "codex-deepseek-runtime",
-  "distribution_version": "0.8.4",
+  "distribution_version": "0.8.5",
   "upstream_version": "0.164.0-alpha.7",
   "upstream_commit": "fe136d4e70ef2b5bbed40a2d22b3aabf267796d3",
   "patch_sha256": "a1af60b650414d0e4fd946cf6258a8f4ee053b08c0f2fb537088d75ffcd6c906",

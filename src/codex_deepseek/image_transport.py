@@ -31,6 +31,7 @@ from .processes import identity as process_identity
 FILE_ID = re.compile(r"or_file_[A-Za-z0-9_-]{8,128}\Z")
 DATA_URL = re.compile(r"data:(image/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]*={0,2})\Z")
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+PARALLEL_FILE_OPERATIONS = 6
 MAX_REFERENCED_FILE_BYTES = 20 * 1024 * 1024
 V3_SALT_FENCE = b"CDS-IMAGE-CACHE-V3-LEGACY-READERS-FENCED\n"
 LEGACY_HTTP_REJECTION = "state='upload_rejected' AND reason='FileOperationError' AND file_id IS NULL"
@@ -318,6 +319,10 @@ class TransportPolicy:
     lock_timeout_seconds: float = 120
     max_file_references: int = 16
     wire_budget_bytes: int | None = None
+    # Send an image inline when its private file cannot be used right now.
+    inline_on_failure: bool = False
+    # Stop protecting files for calls whose outcome never arrived. None keeps them.
+    unknown_call_ttl_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if type(self.activate_above_bytes) is not int or self.activate_above_bytes <= 0:
@@ -326,6 +331,12 @@ class TransportPolicy:
             raise ValueError('File references must respect the observed 16-reference request limit')
         if self.wire_budget_bytes is not None and (type(self.wire_budget_bytes) is not int or self.wire_budget_bytes < self.activate_above_bytes):
             raise ValueError('Wire budget must be a positive byte count at least as large as the activation threshold')
+        if type(self.inline_on_failure) is not bool:
+            raise ValueError('inline_on_failure must be true or false')
+        if self.unknown_call_ttl_seconds is not None and (
+                type(self.unknown_call_ttl_seconds) not in {int, float}
+                or not math.isfinite(self.unknown_call_ttl_seconds) or self.unknown_call_ttl_seconds < 3600):
+            raise ValueError('unknown_call_ttl_seconds must be at least one hour')
         values = (self.idle_ttl_seconds, self.verify_after_seconds, self.lock_timeout_seconds)
         if any(type(value) not in {int, float} or not math.isfinite(value) for value in values):
             raise ValueError("Transport durations must be finite numbers")
@@ -356,6 +367,7 @@ class PreparedImages:
     wire_budget_bytes: int | None = None
     referenced_file_bytes: int = 0
     owned_existing_file_references: int = 0
+    inline_fallbacks: int = 0
 
     @property
     def manages_consumption(self) -> bool:
@@ -389,6 +401,7 @@ class PreparedImages:
                 "referenced_file_bytes": self.referenced_file_bytes,
                 "max_referenced_file_bytes": MAX_REFERENCED_FILE_BYTES,
                 "owned_existing_file_references": self.owned_existing_file_references,
+                "inline_fallbacks": self.inline_fallbacks,
                 "consumption_managed": self.manages_consumption,
                 "within_wire_budget": None if self.wire_budget_bytes is None else len(self.body) <= self.wire_budget_bytes}
 
@@ -1419,21 +1432,35 @@ class ImageTransport:
                                                existing_file_sizes=existing_sizes)
                 plan.require_feasible()
                 original, copied = plan.original, plan.payload
-            for digest, blob in plan.blobs.items():
-                fid, uploaded = await self._acquire(directory, key, blob, lease)
+            slots = asyncio.Semaphore(PARALLEL_FILE_OPERATIONS)
+            async def acquire(blob):
+                async with slots:
+                    return await self._acquire(directory, key, blob, lease)
+            # Every started upload reaches its own recorded outcome before one
+            # failure is reported, so siblings are never cancelled mid-flight.
+            outcomes = await asyncio.gather(*(acquire(blob) for blob in plan.blobs.values()),
+                                            return_exceptions=True)
+            failure = next((item for item in outcomes if isinstance(item, BaseException)), None)
+            if failure is not None and (not self.policy.inline_on_failure or not isinstance(failure, Exception)):
+                raise failure
+            for (digest, blob), outcome in zip(plan.blobs.items(), outcomes):
+                if isinstance(outcome, BaseException):
+                    continue
+                fid, uploaded = outcome
                 mappings[digest] = fid
                 uploads += int(uploaded)
                 if not uploaded:
                     reused_digests.add(digest)
                 refs[digest] = {'sha256': digest, 'bytes': len(blob.data),
                                 'mime': blob.mime, 'file_id': fid}
-            for (item_index, field_name, content_index), digest in plan.selected:
+            selected = [(position, digest) for position, digest in plan.selected if digest in mappings]
+            for (item_index, field_name, content_index), digest in selected:
                 part = copied['input'][item_index][field_name][content_index]
                 del part['image_url']
                 part['file_id'] = mappings[digest]
             body = await asyncio.to_thread(encode_body, copied)
             total_reference_bytes = (sum(existing_sizes[fid] for fid in plan.existing_ids)
-                                     + sum(len(plan.blobs[digest].data) for _, digest in plan.selected))
+                                     + sum(len(plan.blobs[digest].data) for _, digest in selected))
             if total_reference_bytes > MAX_REFERENCED_FILE_BYTES:
                 raise PayloadBudgetExceeded(
                     'Actual referenced file occurrences exceed the model byte limit; no inference was sent',
@@ -1441,6 +1468,8 @@ class ImageTransport:
                                  'phase': 'post_upload', 'actual_wire_bytes': len(body),
                                  'new_uploads': uploads, 'cache_reuses': len(reused_digests)})
             if self.policy.wire_budget_bytes is not None and len(body) > self.policy.wire_budget_bytes:
+                if failure is not None:
+                    raise failure
                 raise PayloadBudgetExceeded(
                     'Actual private file IDs leave the body above the configured wire budget; no inference was sent',
                     diagnostics={**plan.diagnostics, 'status': 'actual_wire_budget_exceeded',
@@ -1449,7 +1478,8 @@ class ImageTransport:
             yield PreparedImages(copied, body, len(original), len(plan.positions), uploads,
                                  len(reused_digests), scope, tuple(refs.values()),
                                  _CallLease(self, directory, lease) if refs else None,
-                                 converted_occurrences=len(plan.selected),
+                                 converted_occurrences=len(selected),
+                                 inline_fallbacks=len(plan.selected) - len(selected),
                                  existing_file_references=len(plan.existing_ids),
                                  wire_budget_bytes=self.policy.wire_budget_bytes,
                                  referenced_file_bytes=total_reference_bytes,
@@ -1494,6 +1524,15 @@ class ImageTransport:
                     row = self._recover_pending(db, digest)
                     if row is None or row['state'] in {'deleted', 'upload_rejected'}:
                         continue
+                    ttl = self.policy.unknown_call_ttl_seconds
+                    if ttl is not None and self.clock() - row['last_used'] >= ttl:
+                        # Every pin was taken no later than last_used, so a call
+                        # still without an outcome is this old or older. Pins of
+                        # live preparations have another phase and stay.
+                        with _ledger_transaction(db):
+                            expired = db.execute("DELETE FROM pins WHERE digest=? AND phase='upstream_unknown'", (digest,)).rowcount
+                            if expired:
+                                self._record(db, digest, 'unknown_call_expired')
                     if db.execute('SELECT 1 FROM pins WHERE digest=?', (digest,)).fetchone():
                         result['pinned'] += 1
                         continue

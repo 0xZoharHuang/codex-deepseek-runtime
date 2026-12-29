@@ -28,11 +28,13 @@ codex-deepseek --platform deepseek-v4-pro app-server
 
 | 平台 | 源码 tag（对应平台 Release 开放后使用） | 原生构建 |
 | --- | --- | --- |
-| Windows x86_64 | `v0.8.3` | P43 |
-| Linux x86_64 GNU | `v0.8.3` | P43，Ubuntu 24.04 / WSL |
-| macOS Apple Silicon | `v0.8.3` | P43 |
+| Windows x86_64 | `v0.8.5` | P44 |
+| Linux x86_64 GNU | `v0.8.5` | P44，Ubuntu 24.04 / WSL |
+| macOS Apple Silicon | `v0.8.5` | P44 |
 
 ## 历史版本
+
+v0.8.5 让可选的图片引用适合多图长会话：图片并行处理，出问题的图可退回直接发送；上游报错时记录错误码。三平台继续使用 v0.8.4 的原生归档。[v0.8.5 说明](reports/releases/0.8.5/README.md)
 
 v0.8.4 让新加入会话的照片以更小的 JPEG 保存，减少每次请求重发的图片体积，三平台使用重新构建的原生归档。[v0.8.4 说明](reports/releases/0.8.4/README.md)
 
@@ -310,7 +312,7 @@ enabled = false
 
 格式 3 将远端图片操作按原图独立加锁，账本状态按逻辑转换原子提交。已有 home 在全部 native/provider 退役后，用新入口执行 `runtime image-cache-format --to 3`，再启动 provider；回滚前用同一新入口显式 `--to 2`。命令只做本地元数据维护，不读 key、不发网络请求，历史图片资产和未知 pin 保留。[并发、格式迁移与完整回滚](docs/image-cache-formats.zh-CN.md)。
 
-使用前请阅读[配置与维护命令](docs/release-0.6.0-candidate.zh-CN.md)：缓存绑定所属 home 和 credential scope，不能靠复制账本接管另一 profile 的云端文件。取消、未知响应或删除未确认时会保留待处理状态。删除本地缓存、禁用功能都不等于完成远端清理。
+图片多的长会话可以用它缩短等待，配置见 [v0.8.5 说明](reports/releases/0.8.5/README.md#启用图片引用)。使用前请阅读[配置与维护命令](docs/release-0.6.0-candidate.zh-CN.md)：缓存绑定所属 home 和 credential scope，不能靠复制账本接管另一 profile 的云端文件。取消、未知响应或删除未确认时会保留待处理状态。删除本地缓存、禁用功能都不等于完成远端清理。
 
 ## 为什么有时不是官方 DeepSeek 路由
 

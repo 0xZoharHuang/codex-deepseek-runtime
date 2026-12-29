@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID,ExtendedKeyUsageOID
 from codex_deepseek.native_http import NativeTransport
 from codex_deepseek.image_provider import NativeFilesSession
-from codex_deepseek.image_transport import ImageTransport,TransportPolicy,OpenRouterFilesBackend,encode_body,image_plan
+from codex_deepseek.image_transport import ImageTransport,TransportPolicy,OpenRouterFilesBackend,encode_body,image_plan,PARALLEL_FILE_OPERATIONS
 from test_network import clear_proxies
 from test_image_transport import png,part
 
@@ -142,6 +142,7 @@ async def test_native_raw_large_multipart_files_delete_exact_wire_and_warm_reuse
     try:
         async with transport.prepare(payload, credential=KEY) as prepared:
             assert native.raw_protocol_version == 1 and prepared.uploads == expected_converted
+            tunnels = len(origin.tunnels)
             wire = prepared.body
             assert wire == encode_body(prepared.payload)
             assert len(wire) <= wire_budget
@@ -183,7 +184,8 @@ async def test_native_raw_large_multipart_files_delete_exact_wire_and_warm_reuse
         result = await transport.cleanup(all_unpinned=True)
         assert result['deleted'] == expected_converted
         assert result['all_owned_files_deleted'] and not origin.files
-        assert len(origin.tunnels) == 1, 'One origin/policy must reuse its native HTTPS pool'
+        assert len(origin.tunnels) <= PARALLEL_FILE_OPERATIONS, 'Only parallel uploads may open more connections'
+        assert len(origin.tunnels) == tunnels, 'Later calls must reuse the native HTTPS pool'
         assert sum(method == 'DELETE' for method, path, size in origin.calls) == expected_converted
         assert len(origin.models) == 1
     finally:await native.close()

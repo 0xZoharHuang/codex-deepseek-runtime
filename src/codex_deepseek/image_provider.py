@@ -38,7 +38,7 @@ def load_image_config(state_root: Path):
 
 def parse_image_config(value):
     """Validate the same non-secret policy for live and explicit offline use."""
-    allowed={'schema_version','enabled','native_outbound_policy','activate_above_bytes','wire_budget_bytes','idle_ttl_seconds','verify_after_seconds','max_file_references'}
+    allowed={'schema_version','enabled','native_outbound_policy','activate_above_bytes','wire_budget_bytes','idle_ttl_seconds','verify_after_seconds','max_file_references','inline_on_failure','unknown_call_ttl_seconds'}
     if not isinstance(value,dict) or not set(value)<=allowed or type(value.get('schema_version')) is not int or value['schema_version']!=1 or type(value.get('enabled')) is not bool:
         raise ValueError('Invalid image transport configuration schema')
     if value['enabled'] is False:
